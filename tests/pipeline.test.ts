@@ -4,6 +4,7 @@ import { buildPrompt, parseDigest, type DigestInputPost } from "../src/digest.js
 import { formatLinksMessages } from "../src/format.js";
 import { chunkText, pcmToMp3 } from "../src/tts.js";
 import { resolveChannels, DEFAULT_CHANNELS } from "../src/channels.js";
+import { resolveRecipients } from "../src/recipients.js";
 
 const post = (id: string, label: string, links: string[] = []): DigestInputPost => ({
     id,
@@ -123,5 +124,17 @@ describe("text-to-speech helpers", () => {
         const mp3 = pcmToMp3(pcm.subarray(1));
         expect(mp3.length).toBeGreaterThan(1000);
         expect(mp3[0]).toBe(0xff); // MPEG frame sync
+    });
+});
+
+describe("recipients", () => {
+    it("merges the list and the legacy single id, dedupes, keeps the owner first", () => {
+        expect(resolveRecipients("111111, 222222 333333", "222222")).toEqual(["111111", "222222", "333333"]);
+        expect(resolveRecipients(undefined, "-1001234567")).toEqual(["-1001234567"]);
+    });
+
+    it("rejects missing or malformed ids instead of silently sending nowhere", () => {
+        expect(() => resolveRecipients(undefined, undefined)).toThrow(/not configured/);
+        expect(() => resolveRecipients("@someone", undefined)).toThrow(/Invalid Telegram chat id/);
     });
 });

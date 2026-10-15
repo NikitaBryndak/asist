@@ -1,4 +1,4 @@
-/** Minimal Telegram Bot API client (global fetch). The bot talks to exactly one chat: TELEGRAM_CHAT_ID. */
+/** Minimal Telegram Bot API client (global fetch). Recipients are resolved in recipients.ts. */
 
 const JSON_TIMEOUT_MS = 15_000;
 const UPLOAD_TIMEOUT_MS = 60_000;
@@ -52,18 +52,19 @@ async function call<T>(method: string, body: Record<string, unknown> | FormData,
     throw new Error(`Telegram ${method} exhausted retries`);
 }
 
-/** Sends HTML text to the owner chat. */
-export async function sendText(html: string): Promise<void> {
-    await call("sendMessage", { chat_id: env("TELEGRAM_CHAT_ID"), text: html, parse_mode: "HTML", disable_web_page_preview: true }, JSON_TIMEOUT_MS);
+/** Sends HTML text to one chat. */
+export async function sendText(chatId: string, html: string): Promise<void> {
+    await call("sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true }, JSON_TIMEOUT_MS);
 }
 
-/** Sends an MP3 as a playable audio message to the owner chat. */
+/** Sends an MP3 as a playable audio message to one chat. */
 export async function sendAudioFile(
+    chatId: string,
     mp3: Uint8Array,
     opts: { filename: string; title?: string; performer?: string; durationSec?: number; caption?: string },
 ): Promise<void> {
     const form = new FormData();
-    form.set("chat_id", env("TELEGRAM_CHAT_ID"));
+    form.set("chat_id", chatId);
     form.set("audio", new Blob([mp3 as BlobPart], { type: "audio/mpeg" }), opts.filename);
     if (opts.title) form.set("title", opts.title);
     if (opts.performer) form.set("performer", opts.performer);
