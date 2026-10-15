@@ -1,0 +1,26 @@
+{
+  "name": "asist",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal assistant: daily audio digest of travel-operator Telegram channels, delivered to one Telegram chat",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "chat-id": "tsx scripts/chat-id.ts",
+    "digest:local": "tsx scripts/run-local.ts"
+  },
+  "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
+    "@google/generative-ai": "^0.24.1",
+    "@vercel/functions": "^3.1.0",
+    "cheerio": "^1.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.7"
+  }
+}

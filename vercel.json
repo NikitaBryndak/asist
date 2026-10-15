@@ -1,0 +1,5 @@
+{
+  "functions": {
+    "api/digest.ts": { "maxDuration": 300 }
+  }
+}
