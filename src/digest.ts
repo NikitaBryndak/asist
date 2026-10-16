@@ -102,7 +102,7 @@ function postUrl(post: ChannelPost): string {
 }
 
 /** Numbers the posts ("m1"…) and renders the model input, capped to MAX_INPUT_CHARS. */
-export function buildPrompt(posts: DigestInputPost[], hours: number): { prompt: string; byId: Map<string, DigestInputPost> } {
+export function buildPrompt(posts: DigestInputPost[], hours: number, windowLabel?: string): { prompt: string; byId: Map<string, DigestInputPost> } {
     const byId = new Map<string, DigestInputPost>();
     const blocks: string[] = [];
     let used = 0;
@@ -115,7 +115,7 @@ export function buildPrompt(posts: DigestInputPost[], hours: number): { prompt: 
         blocks.push(block);
     }
     return {
-        prompt: `Повідомлення за останні ${hours} год (${blocks.length} шт.):\n\n${blocks.join("\n\n---\n\n")}`,
+        prompt: `Повідомлення ${windowLabel ?? `за останні ${hours} год`} (${blocks.length} шт.):\n\n${blocks.join("\n\n---\n\n")}`,
         byId,
     };
 }
@@ -209,8 +209,8 @@ async function generateJson(prompt: string): Promise<RawDigest> {
 }
 
 /** Builds the digest from posts; throws when Gemini is unavailable or returns unparseable JSON. */
-export async function buildDigest(posts: DigestInputPost[], hours: number): Promise<DigestResult> {
+export async function buildDigest(posts: DigestInputPost[], hours: number, windowLabel?: string): Promise<DigestResult> {
     const sorted = [...posts].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
-    const { prompt, byId } = buildPrompt(sorted, hours);
+    const { prompt, byId } = buildPrompt(sorted, hours, windowLabel);
     return parseDigest(await generateJson(prompt), byId);
 }

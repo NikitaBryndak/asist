@@ -98,11 +98,11 @@ function pause(ms: number): Promise<void> {
 }
 
 /** Posts of one public channel newer than `sinceMs` (pages newest-first). */
-export async function scrapeChannel(channel: string, sinceMs: number): Promise<ChannelScrapeResult> {
+export async function scrapeChannel(channel: string, sinceMs: number, maxPages = MAX_PAGES): Promise<ChannelScrapeResult> {
     const collected: ChannelPost[] = [];
     try {
         let before: number | undefined;
-        for (let page = 0; page < MAX_PAGES; page += 1) {
+        for (let page = 0; page < maxPages; page += 1) {
             const { posts, minId } = parseChannelPage(await fetchChannelPage(channel, before), channel);
             if (posts.length === 0) {
                 if (page === 0) throw new Error("немає публічного перегляду (закритий канал або вимкнено web-preview)");
