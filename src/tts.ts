@@ -1,4 +1,5 @@
 import { Mp3Encoder } from "@breezystack/lamejs";
+import { GeminiHttpError, inspectFailure, retryDelayMs, toQuotaError } from "./quota.js";
 
 /**
  * Gemini text-to-speech → MP3 (pure JS encoder, so it runs on Vercel without ffmpeg).
@@ -52,16 +53,19 @@ async function synthesizeChunk(text: string, apiKey: string): Promise<Buffer> {
                 }),
                 signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
             });
-            if (!res.ok) throw new Error(`Gemini TTS HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+            if (!res.ok) throw new GeminiHttpError(res.status, await res.text(), "Gemini TTS");
             const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }> };
             const base64 = data.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
             if (!base64) throw new Error("Gemini TTS returned no audio");
             return Buffer.from(base64, "base64");
         } catch (error) {
             lastError = error;
+            const info = inspectFailure(error);
+            // Daily cap / no free quota: waiting is pointless. A per-minute limit gets the attempts, then counts as exhausted too.
+            if (info.quota && (info.daily || attempt === ATTEMPTS)) throw toQuotaError("tts", TTS_MODEL, error, info);
             if (attempt < ATTEMPTS) {
                 const { promise, resolve } = Promise.withResolvers<void>();
-                setTimeout(resolve, 3_000 * attempt);
+                setTimeout(resolve, retryDelayMs(info, 3_000 * attempt));
                 await promise;
             }
         }
@@ -95,11 +99,17 @@ export async function speak(text: string): Promise<SpeechResult> {
 
     const pcmParts: Buffer[] = new Array(chunks.length);
     let next = 0;
+    let failed = false;
     async function worker() {
-        while (next < chunks.length) {
+        while (!failed && next < chunks.length) {
             const index = next;
             next += 1;
-            pcmParts[index] = await synthesizeChunk(chunks[index], apiKey!);
+            try {
+                pcmParts[index] = await synthesizeChunk(chunks[index], apiKey!);
+            } catch (error) {
+                failed = true; // stop the sibling workers from burning more quota on a doomed run
+                throw error;
+            }
         }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, worker));

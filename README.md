@@ -1,6 +1,6 @@
 # asist
 
-Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, picks the headline news (no discounts or ads), and sends a Ukrainian audio digest plus a text list with links to a list of Telegram chats.
+Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian audio digest plus a text list with links to a list of Telegram chats.
 
 ```
 cron-job.org --(daily, Bearer secret)--> Vercel /api/digest
@@ -40,3 +40,5 @@ npm run digest:local        # real run against .env.local, sends to every id in 
 - Only public channels with web preview. Instagram and private chats are not readable.
 - Photos/videos in posts are not analysed, only text.
 - `gemini-2.5-pro-preview-tts` is a preview model; set `ASIST_TTS_MODEL` if it changes.
+- If Gemini answers 429 / RESOURCE_EXHAUSTED (free quota used up, or the model has no free quota), every recipient gets a Telegram notice with the billing link. A daily-cap or `limit: 0` answer is reported at once; a per-minute limit is retried (waiting Google's `retryDelay`, max 30 s) first. Quota hit in TTS: the text digest is still delivered, then the notice. Quota hit in the digest step: no digest, notice only.
+- The spoken script is capped at 20,000 characters (~20 min of audio); reading all ~20 posts/day takes roughly 5-8 min, longer on busy days. `maxDuration` is 300 s, so a very long script could time out.

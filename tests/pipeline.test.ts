@@ -1,10 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { normalizeChannelUsername, parseChannelPage } from "../src/scrape.js";
 import { buildPrompt, parseDigest, type DigestInputPost } from "../src/digest.js";
-import { formatLinksMessages } from "../src/format.js";
-import { chunkText, pcmToMp3 } from "../src/tts.js";
+import { formatLinksMessages, formatQuotaAlert } from "../src/format.js";
+import { chunkText, pcmToMp3, speak } from "../src/tts.js";
 import { resolveChannels, DEFAULT_CHANNELS } from "../src/channels.js";
 import { resolveRecipients } from "../src/recipients.js";
+import { GeminiHttpError, QuotaExhaustedError, inspectFailure, retryDelayMs } from "../src/quota.js";
+import { notifyFailure } from "../src/run.js";
+import { sendText as realSendText } from "../src/telegram.js";
+
+vi.mock("../src/telegram.js", () => ({ sendText: vi.fn(async () => undefined), sendAudioFile: vi.fn(async () => undefined) }));
+const sendText = vi.mocked(realSendText);
 
 const post = (id: string, label: string, links: string[] = []): DigestInputPost => ({
     id,
@@ -136,5 +142,92 @@ describe("recipients", () => {
     it("rejects missing or malformed ids instead of silently sending nowhere", () => {
         expect(() => resolveRecipients(undefined, undefined)).toThrow(/not configured/);
         expect(() => resolveRecipients("@someone", undefined)).toThrow(/Invalid Telegram chat id/);
+    });
+});
+
+describe("all-news digest parsing", () => {
+    const raw = (importance: string, n: number) => ({ importance, title: `T${n}`, summary: `S${n}`, sources: [] as string[] });
+
+    it("keeps every item (no top-10 cap), orders critical > important > regular and downgrades unknown importance to regular", () => {
+        const news = [
+            ...Array.from({ length: 12 }, (_, i) => raw("regular", i)),
+            raw("important", 100),
+            raw("whatever", 101),
+            raw("critical", 102),
+        ];
+        const digest = parseDigest({ headline: "H", news, spokenScript: "x".repeat(15_000) }, new Map());
+        expect(digest.news).toHaveLength(15);
+        expect(digest.news.map((n) => n.importance).slice(0, 2)).toEqual(["critical", "important"]);
+        expect(digest.news.slice(2).every((n) => n.importance === "regular")).toBe(true);
+        expect(digest.script).toHaveLength(15_000);
+    });
+});
+
+describe("Gemini quota detection", () => {
+    // Shapes: the SDK's GoogleGenerativeAIFetchError (status + errorDetails) and our GeminiHttpError (status + raw body).
+    const sdkError = (status: number, message: string, errorDetails?: unknown) => Object.assign(new Error(`Error fetching from https://x/y: [${status}] ${message}`), { status, errorDetails });
+
+    it("treats a daily-cap 429 as hard (no point waiting)", () => {
+        const info = inspectFailure(
+            sdkError(429, "You exceeded your current quota", [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }]),
+        );
+        expect(info).toMatchObject({ quota: true, daily: true, detail: "You exceeded your current quota" });
+    });
+
+    it("treats a model without free quota (limit: 0) as hard", () => {
+        const body = JSON.stringify({ error: { code: 429, message: "Quota exceeded for metric X, limit: 0", status: "RESOURCE_EXHAUSTED" } });
+        expect(inspectFailure(new GeminiHttpError(429, body, "Gemini TTS"))).toMatchObject({ quota: true, daily: true });
+    });
+
+    it("treats a per-minute 429 as retryable and honours Google's retry hint, capped", () => {
+        const info = inspectFailure(sdkError(429, "Resource exhausted", [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "12s" }]));
+        expect(info).toMatchObject({ quota: true, daily: false, retryAfterMs: 12_000 });
+        expect(retryDelayMs(info, 2_000)).toBe(12_000);
+        expect(retryDelayMs({ ...info, retryAfterMs: 600_000 }, 2_000)).toBe(30_000);
+    });
+
+    it("does not mistake other failures for quota", () => {
+        expect(inspectFailure(sdkError(503, "overloaded")).quota).toBe(false);
+        expect(inspectFailure(new Error("fetch failed")).quota).toBe(false);
+    });
+
+    it("speak() stops at once with QuotaExhaustedError on a hard 429 instead of retrying", async () => {
+        process.env.GEMINI_API_KEY = "test-key";
+        const body = JSON.stringify({ error: { code: 429, message: "daily limit", status: "RESOURCE_EXHAUSTED", details: [{ quotaId: "RequestsPerDay-FreeTier" }] } });
+        const fetchMock = vi.fn(async () => new Response(body, { status: 429 }));
+        vi.stubGlobal("fetch", fetchMock);
+        try {
+            await expect(speak("Одне коротке речення.")).rejects.toMatchObject({ name: "QuotaExhaustedError", service: "tts", daily: true });
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe("quota alert delivery", () => {
+    const quota = new QuotaExhaustedError("tts", "gemini-2.5-pro-preview-tts", "limit <0>", true);
+
+    it("renders an escaped notice with the billing link and what is missing", () => {
+        const text = formatQuotaAlert(quota);
+        expect(text).toContain("https://ai.google.dev/gemini-api/docs/billing");
+        expect(text).toContain("без аудіо");
+        expect(text).toContain("limit &lt;0&gt;");
+        expect(formatQuotaAlert(new QuotaExhaustedError("digest", "m", "", false))).toContain("не створено");
+    });
+
+    it("sends the quota notice to every recipient, even when one of them is unreachable", async () => {
+        process.env.TELEGRAM_CHAT_IDS = "111111,222222";
+        sendText.mockReset();
+        sendText.mockRejectedValueOnce(new Error("blocked"));
+        await notifyFailure(quota);
+        expect(sendText.mock.calls.map((c) => c[0])).toEqual(["111111", "222222"]);
+    });
+
+    it("keeps ordinary failures owner-only", async () => {
+        process.env.TELEGRAM_CHAT_IDS = "111111,222222";
+        sendText.mockReset();
+        await notifyFailure(new Error("boom"));
+        expect(sendText.mock.calls.map((c) => c[0])).toEqual(["111111"]);
     });
 });

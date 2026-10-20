@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI, SchemaType, type Schema } from "@google/generative-ai";
+import { inspectFailure, retryDelayMs, toQuotaError } from "./quota.js";
 import type { ChannelPost } from "./scrape.js";
 
 /**
@@ -7,7 +8,7 @@ import type { ChannelPost } from "./scrape.js";
  * so the model never has to write (or invent) a link.
  */
 
-export type NewsImportance = "critical" | "important";
+export type NewsImportance = "critical" | "important" | "regular";
 
 export interface NewsLink {
     label: string;
@@ -40,24 +41,23 @@ const MAX_POST_CHARS = 1500;
 const MAX_INPUT_CHARS = 600_000;
 const CALL_TIMEOUT_MS = 90_000;
 const ATTEMPTS = 3;
+/** Spoken script ceiling: ~1000 characters per minute of audio, so about 20 minutes. */
+const MAX_SCRIPT_CHARS = 20_000;
 /** External links kept per news item besides the source posts. */
 const MAX_LINKS_PER_ITEM = 5;
+const IMPORTANCE_RANK: Record<NewsImportance, number> = { critical: 0, important: 1, regular: 2 };
 
-const SYSTEM_PROMPT = `Ти особистий секретар директора турагентства в Україні. Директор стежить за десятками туроператорів у Telegram і не встигає читати. Їй потрібні ГОЛОВНІ НОВИНИ ринку, а не знижки.
-Що вважати новиною (importance "critical" або "important"):
-- безпека і логістика: повітряні тривоги, затримки на кордоні, закриті або скасовані рейси, зміни в аеропортах, наслідки для виїзду туристів;
-- зміни правил: візи, документи, страхування, митниця, податки, правила бронювання, штрафи за анулювання;
-- зміни у співпраці з операторами: комісії, умови оплати, програми лояльності, нові інструменти чи сервіси, закриття або зміни роботи оператора, фінансові ризики;
-- ситуація в напрямках: події, що впливають на відпочинок (погода, нестабільність, закриті готелі, заборони, нові обмеження);
-- ринкові тренди: зміни цін на ринку загалом, попит, нові рейси чи відновлення напрямків, важливі заяви операторів;
-- одна й та сама тема від кількох операторів: об'єднуй в одну новину, перелічуй операторів і всі їхні джерела (це сигнал важливості).
-НЕ включай (навіть як "important"): будь-які акції, знижки, відсотки знижок, безкоштовні покращення, "гарячі тури", ранні бронювання, ціни на конкретні готелі, відкриття басейнів, опис готелів і нових форматів турів, рекомендації куди поїхати, привітання, подяки, мотиваційні пости, вебінари без важливої суті, дублікати. Якщо пост лише рекламний, повністю ігноруй його.
+const SYSTEM_PROMPT = `Ти особистий секретар директора турагентства в Україні. Директор стежить за десятками туроператорів у Telegram і не встигає читати. Їй потрібен ПОВНИЙ огляд УСІХ новин з каналів за добу: нічого не пропускай і не відфільтровуй за важливістю.
+Що робити:
+- Охопи кожне повідомлення, яке містить інформацію: безпека і логістика, зміни правил, умови співпраці, ситуація в напрямках, ринкові тренди, а також акції, знижки, гарячі тури, ціни, готелі, нові формати турів, вебінари, анонси. Пропускай лише повідомлення без змісту (самі привітання чи подяки) і точні дублікати.
+- Одна й та сама тема від кількох операторів: об'єднуй в одну новину, перелічуй операторів і всі їхні джерела (це сигнал важливості).
+- "importance": "critical" для безпеки і логістики (тривоги, затримки на кордоні, закриті чи скасовані рейси, зміни в аеропортах), змін правил (візи, документи, страхування, митниця, податки, штрафи за анулювання), фінансових ризиків і закриття чи змін роботи оператора; "important" для змін у співпраці з операторами (комісії, умови оплати, лояльність, нові інструменти), ситуації в напрямках (погода, нестабільність, закриті готелі, обмеження), ринкових трендів і важливих заяв, нових рейсів чи відновлення напрямків; "regular" для всього іншого: акції, знижки, гарячі тури, ціни, готелі, вебінари, анонси.
 Правила:
 - Лише факти з повідомлень. Нічого не вигадуй.
-- Сортуй: спершу "critical", далі "important". Від 0 до 10 новин, ЛИШЕ справді значущих для керівника агентства. НІКОЛИ не заповнюй список рекламою: краще 1-2 новини або порожній список.
-- "title": одне речення-заголовок. "summary": 1-3 речення суті з конкретикою (дати, країни, суми, номери рейсів де є). "action": що має зробити агентство (одне речення), якщо це очевидно з тексту, інакше порожній рядок.
+- Сортуй: спершу "critical", далі "important", далі "regular". Кількість новин не обмежена: кожне повідомлення з інформацією має потрапити хоча б в одну новину (через "sources").
+- "title": одне речення-заголовок. "summary": 1-3 речення суті з конкретикою (дати, країни, суми, ціни, відсотки, номери рейсів де є). "action": що має зробити агентство (одне речення), якщо це очевидно з тексту, інакше порожній рядок.
 - "sources": ідентифікатори повідомлень (поле id у вхідних даних, наприклад "m12"), на яких ґрунтується новина. Лише ті, що справді згадані.
-- "spokenScript": зв'язний текст українською для озвучення, 1.5-3 хвилини мовлення, до ~400 слів. Без привітання. Спочатку одне речення огляду ("Головне за добу: ..."), потім новини від найважливіших, кожна 1-3 речення з назвами операторів. Без таблиць, емодзі, URL і маркерів. Якщо новин немає, одне речення про це.
+- "spokenScript": зв'язний текст українською для озвучення, який проходить по ВСІХ новинах без винятку. Без привітання. Спочатку одне речення огляду ("Новини за добу: ..." з кількістю новин), потім усі новини від найважливіших, кожна 1-2 речення з назвами операторів. Не скорочуй список. Без таблиць, емодзі, URL і маркерів. Якщо новин немає, одне речення про це.
 - Мова відповіді: українська.`;
 
 const RESPONSE_SCHEMA: Schema = {
@@ -69,7 +69,7 @@ const RESPONSE_SCHEMA: Schema = {
             items: {
                 type: SchemaType.OBJECT,
                 properties: {
-                    importance: { type: SchemaType.STRING, format: "enum", enum: ["critical", "important"] },
+                    importance: { type: SchemaType.STRING, format: "enum", enum: ["critical", "important", "regular"] },
                     title: { type: SchemaType.STRING },
                     summary: { type: SchemaType.STRING },
                     action: { type: SchemaType.STRING },
@@ -167,7 +167,7 @@ export function parseDigest(raw: RawDigest, byId: Map<string, DigestInputPost>):
         if (!title || !summary) continue;
         const { operators, links } = resolveLinks(item.sources, byId);
         news.push({
-            importance: item.importance === "critical" ? "critical" : "important",
+            importance: item.importance === "critical" || item.importance === "important" ? item.importance : "regular",
             title,
             summary,
             action: asString(item.action, 400),
@@ -175,11 +175,11 @@ export function parseDigest(raw: RawDigest, byId: Map<string, DigestInputPost>):
             links,
         });
     }
-    news.sort((a, b) => Number(b.importance === "critical") - Number(a.importance === "critical"));
+    news.sort((a, b) => IMPORTANCE_RANK[a.importance] - IMPORTANCE_RANK[b.importance]);
     return {
-        headline: asString(raw.headline, 400) || "Головні новини операторів",
-        news: news.slice(0, 10),
-        script: asString(raw.spokenScript, 8000),
+        headline: asString(raw.headline, 400) || "Новини операторів за добу",
+        news,
+        script: asString(raw.spokenScript, MAX_SCRIPT_CHARS),
     };
 }
 
@@ -198,9 +198,12 @@ async function generateJson(prompt: string): Promise<RawDigest> {
             return JSON.parse(result.response.text()) as RawDigest;
         } catch (error) {
             lastError = error;
+            const info = inspectFailure(error);
+            // Daily cap / no free quota: waiting is pointless. A per-minute limit gets the attempts, then counts as exhausted too.
+            if (info.quota && (info.daily || attempt === ATTEMPTS)) throw toQuotaError("digest", MODEL, error, info);
             if (attempt < ATTEMPTS) {
                 const { promise, resolve } = Promise.withResolvers<void>();
-                setTimeout(resolve, 2_000 * attempt);
+                setTimeout(resolve, retryDelayMs(info, 2_000 * attempt));
                 await promise;
             }
         }
