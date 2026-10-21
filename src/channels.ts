@@ -16,6 +16,7 @@ export const DEFAULT_CHANNELS = [
     "SkyUpAirlines",
     "tour_company_center",
     "galleryoftravel",
+    "cruise_ukraine",
 ] as const;
 
 /** Channels from DIGEST_CHANNELS (comma/newline separated) when set, else the defaults. Invalid entries throw. */
