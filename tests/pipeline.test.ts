@@ -70,8 +70,8 @@ describe("digest source resolution", () => {
     it("turns cited ids into real post links plus external links, and drops unknown ids", () => {
         const digest = parseDigest(
             {
-                headline: "H",
-                spokenScript: "S",
+                announcement: "A",
+                closing: "C",
                 news: [
                     { importance: "important", title: "Minor", summary: "s", sources: ["m2"] },
                     { importance: "critical", title: "Major", summary: "s", sources: ["m1", "m2", "m99"] },
@@ -79,6 +79,7 @@ describe("digest source resolution", () => {
                 ],
             },
             byId,
+            "ГОЛОВНЕ на сьогодні 21 жовтня",
         );
         expect(digest.news.map((n) => n.title)).toEqual(["Major", "Minor"]); // critical first, empty title dropped
         expect(digest.news[0].operators).toEqual(["Alpha", "Beta"]);
@@ -88,6 +89,39 @@ describe("digest source resolution", () => {
             { label: "a.example", url: "https://a.example/news" }, // t.me link inside a post is not duplicated as "external"
         ]);
     });
+
+    it("composes the spoken script from headline, announcement, useful item and closing, and keeps best offer text verbatim", () => {
+        const digest = parseDigest(
+            {
+                announcement: "Головна новина дня.",
+                closing: "Підписуйтесь на канал.",
+                useful: { title: "Віза", summary: "Нова правило з 1 листопада.", sources: ["m1"] },
+                bestOffer: { sources: ["m2"] },
+                news: [],
+            },
+            byId,
+            "ГОЛОВНЕ на сьогодні 21 жовтня",
+        );
+        expect(digest.script).toBe(
+            "ГОЛОВНЕ на сьогодні 21 жовтня. Головна новина дня. Корисна інформація. Віза. Нова правило з 1 листопада. Підписуйтесь на канал.",
+        );
+        expect(digest.bestOffer?.text).toBe(byId.get("m2")?.text.trim());
+        expect(digest.bestOffer?.links[0].url).toBe("https://t.me/b_channel/2");
+    });
+
+    it("drops a best offer that cites no real post", () => {
+        const digest = parseDigest(
+            {
+                announcement: "A",
+                closing: "C",
+                bestOffer: { sources: ["m99"] },
+                news: [],
+            },
+            byId,
+            "H",
+        );
+        expect(digest.bestOffer).toBeNull();
+    });
 });
 
 describe("Telegram formatting", () => {
@@ -95,6 +129,8 @@ describe("Telegram formatting", () => {
         const [message] = formatLinksMessages({
             headline: "H",
             script: "",
+            useful: null,
+            bestOffer: null,
             news: [{ importance: "critical", title: "A <b> & B", summary: "x", action: "", operators: [], links: [{ label: "L<", url: 'https://e.com/?a="1"&b=2' }] }],
         });
         expect(message).toContain("A &lt;b&gt; &amp; B");
@@ -103,14 +139,14 @@ describe("Telegram formatting", () => {
 
     it("splits long digests into messages under the Telegram limit and keeps every item", () => {
         const item = (i: number) => ({ importance: "important" as const, title: `T${i}`, summary: "x".repeat(900), action: "", operators: [], links: [] });
-        const messages = formatLinksMessages({ headline: "H", script: "", news: Array.from({ length: 10 }, (_, i) => item(i)) });
+        const messages = formatLinksMessages({ headline: "H", script: "", useful: null, bestOffer: null, news: Array.from({ length: 10 }, (_, i) => item(i)) });
         expect(messages.length).toBeGreaterThan(1);
         expect(messages.every((m) => m.length <= 4096)).toBe(true);
         expect(messages.join("")).toContain("T9");
     });
 
     it("says so when there is no news", () => {
-        expect(formatLinksMessages({ headline: "H", script: "", news: [] })[0]).toContain("немає");
+        expect(formatLinksMessages({ headline: "H", script: "", useful: null, bestOffer: null, news: [] })[0]).toContain("немає");
     });
 });
 
@@ -155,11 +191,11 @@ describe("all-news digest parsing", () => {
             raw("whatever", 101),
             raw("critical", 102),
         ];
-        const digest = parseDigest({ headline: "H", news, spokenScript: "x".repeat(15_000) }, new Map());
+        const digest = parseDigest({ announcement: "A", closing: "C", news }, new Map(), "H");
         expect(digest.news).toHaveLength(15);
         expect(digest.news.map((n) => n.importance).slice(0, 2)).toEqual(["critical", "important"]);
         expect(digest.news.slice(2).every((n) => n.importance === "regular")).toBe(true);
-        expect(digest.script).toHaveLength(15_000);
+
     });
 });
 

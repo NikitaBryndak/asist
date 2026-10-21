@@ -1,4 +1,4 @@
-import type { DigestNewsItem, DigestResult } from "./digest.js";
+import type { DigestNewsItem, DigestOffer, DigestResult, DigestSpotlight } from "./digest.js";
 import type { QuotaExhaustedError } from "./quota.js";
 
 const TELEGRAM_TEXT_LIMIT = 4000;
@@ -12,10 +12,9 @@ function escapeAttr(value: string): string {
     return escapeHtml(value).replace(/"/g, "&quot;");
 }
 
-/** Caption under the audio message: headline + date. */
-export function formatAudioCaption(digest: DigestResult, now: Date = new Date()): string {
-    const date = now.toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "Europe/Kyiv" });
-    return `<b>Новини за добу, ${escapeHtml(date)}</b>\n${escapeHtml(digest.headline)}`.slice(0, TELEGRAM_CAPTION_LIMIT);
+/** Caption under the audio message: the spoken headline ("ГОЛОВНЕ на сьогодні <дата>"). */
+export function formatAudioCaption(digest: DigestResult): string {
+    return `<b>${escapeHtml(digest.headline)}</b>`.slice(0, TELEGRAM_CAPTION_LIMIT);
 }
 
 function formatItem(item: DigestNewsItem): string {
@@ -28,13 +27,28 @@ function formatItem(item: DigestNewsItem): string {
     return lines.join("\n");
 }
 
-/** Text companion to the audio: every news item with links to the mentioned posts/pages. Split into Telegram-sized messages. */
+function formatSpotlight(marker: string, label: string, spot: DigestSpotlight): string {
+    const lines = [`${marker} <b>${escapeHtml(label)}: ${escapeHtml(spot.title)}</b>`, escapeHtml(spot.summary)];
+    lines.push(spot.links.map((l) => `<a href="${escapeAttr(l.url)}">${escapeHtml(l.label)}</a>`).join(" · "));
+    return lines.join("\n");
+}
+
+function formatOffer(offer: DigestOffer): string {
+    const lines = ["🏆 <b>Найкраща пропозиція дня</b>", escapeHtml(offer.text)];
+    if (offer.links.length > 0) lines.push(offer.links.map((l) => `<a href="${escapeAttr(l.url)}">${escapeHtml(l.label)}</a>`).join(" · "));
+    return lines.join("\n\n");
+}
+
+/** Text companion to the audio: useful item and best offer (verbatim post text) first, then every news item with links. Split into Telegram-sized messages. */
 export function formatLinksMessages(digest: DigestResult): string[] {
-    if (digest.news.length === 0) return [`<b>Новин за добу немає.</b>\n${escapeHtml(digest.headline)}`];
+    const blocks: string[] = [];
+    if (digest.useful) blocks.push(formatSpotlight("🎯", "Корисне", digest.useful).slice(0, TELEGRAM_TEXT_LIMIT));
+    if (digest.bestOffer) blocks.push(formatOffer(digest.bestOffer).slice(0, TELEGRAM_TEXT_LIMIT));
+    for (const item of digest.news) blocks.push(formatItem(item).slice(0, TELEGRAM_TEXT_LIMIT));
+    if (blocks.length === 0) return [`<b>Новин за добу немає.</b>\n${escapeHtml(digest.headline)}`];
     const messages: string[] = [];
     let current = "";
-    for (const item of digest.news) {
-        const block = formatItem(item).slice(0, TELEGRAM_TEXT_LIMIT);
+    for (const block of blocks) {
         if (current && current.length + block.length + 2 > TELEGRAM_TEXT_LIMIT) {
             messages.push(current);
             current = "";
