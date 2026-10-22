@@ -10,6 +10,21 @@ const MODEL = "gemini-2.5-flash";
 const CALL_TIMEOUT_MS = 60_000;
 export const TELEPROMPTER_MAX = 180;
 
+/** Parses typed news numbers ("1,3,6,16", "1 3; 6") into a deduped list in the order typed, plus numbers outside 1..newsCount. */
+export function parseNewsNumbers(text: string, newsCount: number): { numbers: number[]; invalid: number[] } {
+    const numbers: number[] = [];
+    const invalid: number[] = [];
+    for (const token of text.split(/\D+/).filter(Boolean)) {
+        const n = Number(token);
+        if (n < 1 || n > newsCount) {
+            if (!invalid.includes(n)) invalid.push(n);
+        } else if (!numbers.includes(n)) {
+            numbers.push(n);
+        }
+    }
+    return { numbers, invalid };
+}
+
 const NUMBER_SCHEMA: Schema = {
     type: SchemaType.OBJECT,
     properties: { number: { type: SchemaType.INTEGER, nullable: true } },

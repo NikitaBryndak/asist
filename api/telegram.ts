@@ -3,11 +3,11 @@ import { waitUntil } from "@vercel/functions";
 import { resolveRecipients } from "../src/recipients.js";
 import { digestDayKey, loadDigest } from "../src/store.js";
 import { downloadFile, sendText, type TgUpdate } from "../src/telegram.js";
-import { makeTeleprompter, pickNewsNumber } from "../src/voice.js";
+import { makeTeleprompter, parseNewsNumbers, pickNewsNumber } from "../src/voice.js";
 
 /**
- * Telegram webhook for voice replies. The director sends a voice note with a news number from today's digest;
- * the bot answers with a short teleprompter text for that item. Accepted from every chat in TELEGRAM_CHAT_IDS.
+ * Telegram webhook for replies from the director. Either a voice note or typed numbers ("1,3,6") name news items from
+ * today's digest; the bot answers with the teleprompter text for each item. Accepted from every chat in TELEGRAM_CHAT_IDS.
  * Telegram must be registered with setWebhook(secret_token = TELEGRAM_WEBHOOK_SECRET).
  */
 
@@ -39,22 +39,52 @@ async function handleVoice(chatId: string, voice: { file_id: string; mime_type?:
     await sendText(chatId, escapeHtml(text));
 }
 
+/** Typed numbers ("1,3,6,16"): one message with the teleprompter text of each named item, in the order typed. */
+async function handleText(chatId: string, text: string): Promise<void> {
+    const digest = await loadDigest(digestDayKey());
+    if (!digest || digest.news.length === 0) {
+        await sendText(chatId, "Сьогоднішнього дайджесту ще немає, спершу має прийти новина за добу.");
+        return;
+    }
+    const { numbers, invalid } = parseNewsNumbers(text, digest.news.length);
+    if (numbers.length === 0) {
+        await sendText(chatId, `Напишіть номери новин від 1 до ${digest.news.length} через кому, наприклад 1,3,6.`);
+        return;
+    }
+    const blocks: string[] = [];
+    for (const n of numbers) {
+        const item = await makeTeleprompter(digest.news[n - 1]);
+        blocks.push(`<b>${n}.</b> ${escapeHtml(item)}`);
+    }
+    if (invalid.length > 0) blocks.push(`Немає в дайджесті: ${invalid.join(", ")}`);
+    await sendText(chatId, blocks.join("\n\n"));
+}
+
 async function handle(request: Request): Promise<Response> {
     if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
     if (!secretOk(request)) return new Response("Unauthorized", { status: 401 });
 
     const update = (await request.json()) as TgUpdate;
-    const voice = update.message?.voice;
-    if (!update.message || !voice) return new Response("ok");
+    const message = update.message;
+    if (!message) return new Response("ok");
 
-    const chatId = String(update.message.chat.id);
+    const chatId = String(message.chat.id);
     if (!resolveRecipients().includes(chatId)) return new Response("ok");
+
+    let job: Promise<void>;
+    if (message.voice) {
+        job = handleVoice(chatId, message.voice);
+    } else if (message.text) {
+        job = handleText(chatId, message.text);
+    } else {
+        return new Response("ok");
+    }
 
     // Gemini takes a while; answer Telegram at once so it does not retry the update.
     waitUntil(
-        handleVoice(chatId, voice).catch(async (error: unknown) => {
-            console.error("[asist] voice reply failed:", error);
-            await sendText(chatId, "Не вдалося обробити голосове, спробуйте ще раз.").catch(() => undefined);
+        job.catch(async (error: unknown) => {
+            console.error("[asist] reply failed:", error);
+            await sendText(chatId, "Не вдалося обробити повідомлення, спробуйте ще раз.").catch(() => undefined);
         }),
     );
     return new Response("ok");

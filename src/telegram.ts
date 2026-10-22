@@ -78,7 +78,7 @@ export async function sendAudioFile(
 
 export interface TgUpdate {
     update_id: number;
-    message?: { chat: { id: number; type: string; first_name?: string; username?: string }; voice?: { file_id: string; mime_type?: string; duration: number } };
+    message?: { chat: { id: number; type: string; first_name?: string; username?: string }; text?: string; voice?: { file_id: string; mime_type?: string; duration: number } };
 }
 
 /** Pending updates (used only by the chat-id helper script). */
