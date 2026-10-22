@@ -7,7 +7,7 @@ import { GeminiHttpError, inspectFailure, retryDelayMs, toQuotaError } from "./q
  */
 
 const TTS_MODEL = process.env.ASIST_TTS_MODEL || "gemini-2.5-pro-preview-tts";
-const TTS_VOICE = process.env.ASIST_TTS_VOICE || "Kore";
+const TTS_VOICE = process.env.ASIST_TTS_VOICE || "Charon";
 const SAMPLE_RATE = 24_000;
 const MP3_KBPS = 64;
 const CHUNK_CHARS = 1800;

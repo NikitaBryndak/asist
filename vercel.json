@@ -1,5 +1,6 @@
 {
   "functions": {
-    "api/digest.ts": { "maxDuration": 300 }
+    "api/digest.ts": { "maxDuration": 300 },
+    "api/telegram.ts": { "maxDuration": 120 }
   }
 }

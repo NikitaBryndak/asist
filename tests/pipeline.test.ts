@@ -70,7 +70,6 @@ describe("digest source resolution", () => {
     it("turns cited ids into real post links plus external links, and drops unknown ids", () => {
         const digest = parseDigest(
             {
-                announcement: "A",
                 closing: "C",
                 news: [
                     { importance: "important", title: "Minor", summary: "s", sources: ["m2"] },
@@ -90,21 +89,27 @@ describe("digest source resolution", () => {
         ]);
     });
 
-    it("composes the spoken script from headline, announcement, useful item and closing, and keeps best offer text verbatim", () => {
+    it("speaks every news item with its action, then the useful item and closing", () => {
         const digest = parseDigest(
             {
-                announcement: "Головна новина дня.",
                 closing: "Підписуйтесь на канал.",
-                useful: { title: "Віза", summary: "Нова правило з 1 листопада.", sources: ["m1"] },
-                bestOffer: { sources: ["m2"] },
-                news: [],
+                useful: { title: "Віза", summary: "Нове правило з 1 листопада.", sources: ["m1"] },
+                news: [{ importance: "regular", title: "Знижки", summary: "Знижка 10%", action: "Повідомити клієнтів", sources: ["m1"] }],
             },
             byId,
             "ГОЛОВНЕ на сьогодні 21 жовтня",
         );
         expect(digest.script).toBe(
-            "ГОЛОВНЕ на сьогодні 21 жовтня. Головна новина дня. Корисна інформація. Віза. Нова правило з 1 листопада. Підписуйтесь на канал.",
+            "ГОЛОВНЕ на сьогодні 21 жовтня. Знижки. Знижка 10%. Повідомити клієнтів. Корисна інформація. Віза. Нове правило з 1 листопада. Підписуйтесь на канал.",
         );
+    });
+
+    it("says in the script when no news is cited", () => {
+        expect(parseDigest({ closing: "C", news: [] }, byId, "H").script).toBe("H. Новин за добу немає. C");
+    });
+
+    it("keeps best offer text verbatim", () => {
+        const digest = parseDigest({ closing: "C", bestOffer: { sources: ["m2"] }, news: [] }, byId, "H");
         expect(digest.bestOffer?.text).toBe(byId.get("m2")?.text.trim());
         expect(digest.bestOffer?.links[0].url).toBe("https://t.me/b_channel/2");
     });
@@ -112,7 +117,6 @@ describe("digest source resolution", () => {
     it("drops a best offer that cites no real post", () => {
         const digest = parseDigest(
             {
-                announcement: "A",
                 closing: "C",
                 bestOffer: { sources: ["m99"] },
                 news: [],
@@ -191,7 +195,7 @@ describe("all-news digest parsing", () => {
             raw("whatever", 101),
             raw("critical", 102),
         ];
-        const digest = parseDigest({ announcement: "A", closing: "C", news }, new Map(), "H");
+        const digest = parseDigest({ closing: "C", news }, new Map(), "H");
         expect(digest.news).toHaveLength(15);
         expect(digest.news.map((n) => n.importance).slice(0, 2)).toEqual(["critical", "important"]);
         expect(digest.news.slice(2).every((n) => n.importance === "regular")).toBe(true);

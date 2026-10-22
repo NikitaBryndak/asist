@@ -78,10 +78,21 @@ export async function sendAudioFile(
 
 export interface TgUpdate {
     update_id: number;
-    message?: { chat: { id: number; type: string; first_name?: string; username?: string } };
+    message?: { chat: { id: number; type: string; first_name?: string; username?: string }; voice?: { file_id: string; mime_type?: string; duration: number } };
 }
 
 /** Pending updates (used only by the chat-id helper script). */
 export async function getUpdates(): Promise<TgUpdate[]> {
     return call<TgUpdate[]>("getUpdates", { timeout: 0, allowed_updates: ["message"] }, JSON_TIMEOUT_MS);
+}
+
+/** Downloads a file the bot can read (e.g. a voice note) by file_id. */
+export async function downloadFile(fileId: string): Promise<{ bytes: Uint8Array; filePath: string }> {
+    const info = await call<{ file_path?: string }>("getFile", { file_id: fileId }, JSON_TIMEOUT_MS);
+    if (!info.file_path) throw new Error("Telegram getFile returned no file_path");
+    const res = await fetch(`https://api.telegram.org/file/bot${env("TELEGRAM_BOT_TOKEN")}/${info.file_path}`, {
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`Telegram file download failed: HTTP ${res.status}`);
+    return { bytes: new Uint8Array(await res.arrayBuffer()), filePath: info.file_path };
 }

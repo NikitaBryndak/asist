@@ -18,7 +18,7 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | `TELEGRAM_CHAT_IDS` | Comma separated chat ids of everyone who receives the digest; the first is the owner and also gets failure notices (`TELEGRAM_CHAT_ID` with one id still works) |
 | `CRON_SECRET` | Shared secret; cron-job.org sends `Authorization: Bearer <CRON_SECRET>` |
 | `DIGEST_CHANNELS` | Optional comma list, overrides `src/channels.ts` |
-| `ASIST_TTS_MODEL`, `ASIST_TTS_VOICE` | Optional; default `gemini-2.5-pro-preview-tts` / `Kore` |
+| `ASIST_TTS_MODEL`, `ASIST_TTS_VOICE` | Optional; default `gemini-2.5-pro-preview-tts` / `Charon` (male) |
 
 ## Setup
 1. Create a bot with @BotFather. Every recipient opens it and sends `/start` (Telegram bots cannot message people first).
@@ -41,4 +41,4 @@ npm run digest:local        # real run against .env.local, sends to every id in 
 - Photos/videos in posts are not analysed, only text.
 - `gemini-2.5-pro-preview-tts` is a preview model; set `ASIST_TTS_MODEL` if it changes.
 - If Gemini answers 429 / RESOURCE_EXHAUSTED (free quota used up, or the model has no free quota), every recipient gets a Telegram notice with the billing link. A daily-cap or `limit: 0` answer is reported at once; a per-minute limit is retried (waiting Google's `retryDelay`, max 30 s) first. Quota hit in TTS: the text digest is still delivered, then the notice. Quota hit in the digest step: no digest, notice only.
-- The spoken script is capped at 20,000 characters (~20 min of audio); reading all ~20 posts/day takes roughly 5-8 min, longer on busy days. `maxDuration` is 300 s, so a very long script could time out.
+- The spoken script is not capped: it reads every news item, so audio length follows the day's volume (roughly 5-15 min). `maxDuration` is 300 s, so a very long script could time out.

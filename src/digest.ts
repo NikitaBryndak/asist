@@ -56,8 +56,6 @@ const MAX_POST_CHARS = 1500;
 const MAX_INPUT_CHARS = 600_000;
 const CALL_TIMEOUT_MS = 90_000;
 const ATTEMPTS = 3;
-/** Spoken parts stay short so the whole audio runs about one minute. */
-const ANNOUNCEMENT_MAX = 400;
 const SPOTLIGHT_TITLE_MAX = 90;
 const SPOTLIGHT_SUMMARY_MAX = 140;
 const CLOSING_MAX = 120;
@@ -65,8 +63,7 @@ const CLOSING_MAX = 120;
 const MAX_LINKS_PER_ITEM = 5;
 const IMPORTANCE_RANK: Record<NewsImportance, number> = { critical: 0, important: 1, regular: 2 };
 
-const SYSTEM_PROMPT = `Ти особистий секретар директора турагентства в Україні. Директор стежить за десятками туроператорів у Telegram і не встигає читати. Щодня вона записує хвилинний голосовий анонс і публікує текстовий дайджест. Поверни JSON з полями:
-- "announcement": анонс для озвучення, 2-4 речення: найважливіше, що сталося за добу або буде найближчими днями. Без URL, емодзі, списків. До 400 символів.
+const SYSTEM_PROMPT = `Ти особистий секретар директора турагентства в Україні. Директор стежить за десятками туроператорів у Telegram і не встигає читати. Щодня вона слухає повний голосовий дайджест і читає його текстом. Поверни JSON з полями:
 - "news": ПОВНА текстова вижимка УСІХ новин з каналів за добу, без дублів. Нічого не пропускай і не відфільтровуй за важливістю. Охопи кожне повідомлення, яке містить інформацію: безпека і логістика, зміни правил, умови співпраці, ситуація в напрямках, ринкові тренди, а також акції, знижки, гарячі тури, ціни, готелі, нові формати турів, вебінари, анонси. Пропускай лише повідомлення без змісту (самі привітання чи подяки) і точні дублікати.
 - "useful": одна корисна інформація для агентства і клієнтів: практичний факт, порада, зміна правил чи умова, якої немає на сайті. Не обов'язково найважливіша новина. Або null, якщо такої немає.
 - "bestOffer": один пост з каналів з найкращою пропозицією дня для агентства: екзотичні напрямки, дорогі та елітні готелі, преміальні тури. Обирай найжирнішу пропозицію, а не найдешевшу. Лише "sources" з одним id поста. Або null, якщо жодного поста з туром чи готелем немає.
@@ -102,7 +99,6 @@ const BEST_OFFER_SCHEMA: Schema = {
 const RESPONSE_SCHEMA: Schema = {
     type: SchemaType.OBJECT,
     properties: {
-        announcement: { type: SchemaType.STRING },
         news: {
             type: SchemaType.ARRAY,
             items: {
@@ -121,7 +117,7 @@ const RESPONSE_SCHEMA: Schema = {
         bestOffer: BEST_OFFER_SCHEMA,
         closing: { type: SchemaType.STRING },
     },
-    required: ["announcement", "news", "closing"],
+    required: ["news", "closing"],
 };
 
 interface RawNews {
@@ -139,7 +135,6 @@ interface RawSpotlight {
 }
 
 interface RawDigest {
-    announcement?: unknown;
     news?: unknown;
     useful?: unknown;
     bestOffer?: unknown;
@@ -171,6 +166,11 @@ export function buildPrompt(posts: DigestInputPost[], hours: number, windowLabel
 
 function asString(value: unknown, max: number): string {
     return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function sentence(text: string): string {
+    const flat = text.replace(/\s+/g, " ").trim();
+    return /[.!?…]$/.test(flat) ? flat : `${flat}.`;
 }
 
 /** Maps source ids to real post links plus external links from those posts; drops unknown ids. */
@@ -249,22 +249,18 @@ export function parseDigest(raw: RawDigest, byId: Map<string, DigestInputPost>, 
     news.sort((a, b) => IMPORTANCE_RANK[a.importance] - IMPORTANCE_RANK[b.importance]);
     const useful = parseSpotlight(raw.useful, byId);
     const bestOffer = parseBestOffer(raw.bestOffer, byId);
-    const announcement = asString(raw.announcement, ANNOUNCEMENT_MAX) || news[0]?.title || "Новин за добу немає.";
     const closing = asString(raw.closing, CLOSING_MAX);
-    return {
-        headline,
-        news,
-        useful,
-        bestOffer,
-        script: [
-            `${headline}.`,
-            announcement,
-            useful && `Корисна інформація. ${useful.title}. ${useful.summary}`,
-            closing,
-        ]
-            .filter(Boolean)
-            .join(" "),
-    };
+    const script = [
+        `${headline}.`,
+        ...(news.length === 0 ? ["Новин за добу немає."] : []),
+        ...news.map((item) => [item.title, item.summary, item.action].filter(Boolean).map(sentence).join(" ")),
+        useful && `Корисна інформація. ${sentence(useful.title)} ${sentence(useful.summary)}`,
+        bestOffer && `Найкраща пропозиція дня. ${sentence(bestOffer.text.replace(/https?:\/\/\S+/g, ""))}`,
+        closing,
+    ]
+        .filter(Boolean)
+        .join(" ");
+    return { headline, news, useful, bestOffer, script };
 }
 
 async function generateJson(prompt: string): Promise<RawDigest> {

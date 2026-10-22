@@ -6,6 +6,7 @@ import { resolveRecipients } from "./recipients.js";
 import { scrapeChannels } from "./scrape.js";
 import { sendAudioFile, sendText } from "./telegram.js";
 import { speak, type SpeechResult } from "./tts.js";
+import { digestDayKey, saveDigest } from "./store.js";
 
 export const DEFAULT_WINDOW_HOURS = 24;
 export const MAX_WINDOW_HOURS = 72;
@@ -17,6 +18,8 @@ export interface RunSummary {
     newsCount: number;
     audio: { ok: boolean; durationSec?: number; error?: string };
     deliveries: Array<{ chatId: string; ok: boolean; error?: string }>;
+    /** Digest saved for the voice reply; false means voice replies are unavailable today (delivery still happened). */
+    stored: boolean;
 }
 
 /**
@@ -38,6 +41,13 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
     if (posts.length === 0) throw new Error(`За останні ${hours} год у каналах немає постів`);
 
     const digest = await buildDigest(posts, hours);
+    const stored = await saveDigest(digestDayKey(), digest).then(
+        () => true,
+        (error: unknown) => {
+            console.error("[asist] saving digest failed:", error);
+            return false;
+        },
+    );
 
     let speech: SpeechResult | null = null;
     let quotaAlert: QuotaExhaustedError | null = null;
@@ -63,6 +73,9 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
                 await sendAudioFile(chatId, speech.mp3, { filename, title: "Новини за добу", performer: "Asist", durationSec: speech.durationSec, caption });
             }
             for (const text of messages) await sendText(chatId, text);
+            if (stored && digest.news.length > 0) {
+                await sendText(chatId, `🎙 Голосом назвіть номер новини (1–${digest.news.length}), і я пришлю текст для телесуфлера.`);
+            }
             deliveries.push({ chatId, ok: true });
         } catch (error) {
             // One unreachable person (e.g. never pressed /start) must not block the others.
@@ -82,6 +95,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
         newsCount: digest.news.length,
         audio,
         deliveries,
+        stored,
     };
 }
 

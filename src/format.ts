@@ -17,9 +17,9 @@ export function formatAudioCaption(digest: DigestResult): string {
     return `<b>${escapeHtml(digest.headline)}</b>`.slice(0, TELEGRAM_CAPTION_LIMIT);
 }
 
-function formatItem(item: DigestNewsItem): string {
+function formatItem(item: DigestNewsItem, number: number): string {
     const marker = { critical: "🔴", important: "🟡", regular: "⚪" }[item.importance];
-    const lines = [`${marker} <b>${escapeHtml(item.title)}</b>`, escapeHtml(item.summary)];
+    const lines = [`${marker} <b>${number}. ${escapeHtml(item.title)}</b>`, escapeHtml(item.summary)];
     if (item.action) lines.push(`<i>Що робити:</i> ${escapeHtml(item.action)}`);
     if (item.links.length > 0) {
         lines.push(item.links.map((l) => `<a href="${escapeAttr(l.url)}">${escapeHtml(l.label)}</a>`).join(" · "));
@@ -44,7 +44,7 @@ export function formatLinksMessages(digest: DigestResult): string[] {
     const blocks: string[] = [];
     if (digest.useful) blocks.push(formatSpotlight("🎯", "Корисне", digest.useful).slice(0, TELEGRAM_TEXT_LIMIT));
     if (digest.bestOffer) blocks.push(formatOffer(digest.bestOffer).slice(0, TELEGRAM_TEXT_LIMIT));
-    for (const item of digest.news) blocks.push(formatItem(item).slice(0, TELEGRAM_TEXT_LIMIT));
+    digest.news.forEach((item, index) => blocks.push(formatItem(item, index + 1).slice(0, TELEGRAM_TEXT_LIMIT)));
     if (blocks.length === 0) return [`<b>Новин за добу немає.</b>\n${escapeHtml(digest.headline)}`];
     const messages: string[] = [];
     let current = "";

@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Personal assistant: daily audio digest of travel-operator Telegram channels, delivered to one Telegram chat",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -14,6 +16,7 @@
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
     "@google/generative-ai": "^0.24.1",
+    "@vercel/blob": "^2.8.2",
     "@vercel/functions": "^3.1.0",
     "cheerio": "^1.2.0"
   },
