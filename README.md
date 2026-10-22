@@ -29,6 +29,11 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 ## Endpoint
 `POST|GET /api/digest[?hours=24][&sync=1]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
 
+## Voice replies
+After each digest the bot asks for a news number. The director answers with a voice note naming it (1-N); the bot replies with a text of at most 180 characters about that item (teleprompter). Accepted from every id in `TELEGRAM_CHAT_IDS`.
+- The digest is stored as `digest/<Kyiv date>.json` in a private Vercel Blob store (`BLOB_STORE_ID` connected to the project; the function uses OIDC, no read-write token). A storage failure does not stop the digest; the voice prompt is then not sent.
+- Webhook: `POST /api/telegram` checks `X-Telegram-Bot-Api-Secret-Token` against `TELEGRAM_WEBHOOK_SECRET`. Register once with `https://api.telegram.org/bot<TOKEN>/setWebhook`: `url=https://<domain>/api/telegram`, `secret_token=<TELEGRAM_WEBHOOK_SECRET>`, `allowed_updates=["message"]`.
+
 ## Local
 ```
 npm install
