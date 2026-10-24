@@ -8,7 +8,7 @@ import { OpenRouterHttpError, inspectOpenRouterFailure, retryDelayMs, toQuotaErr
  */
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "deepseek/deepseek-v3.2";
+const DEFAULT_MODEL = "deepseek/deepseek-v4-flash-0731";
 const DEFAULT_ATTEMPTS = 3;
 const DEFAULT_TIMEOUT_MS = 90_000;
 const DEFAULT_RETRY_BASE_MS = 2_000;
