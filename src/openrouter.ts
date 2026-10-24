@@ -60,7 +60,7 @@ export function extractJson(content: string): unknown {
             }
         }
     }
-    throw new Error("OpenRouter answer is not JSON");
+    throw new Error(`OpenRouter answer is not JSON: ${content.trim().replace(/\s+/g, " ").slice(0, 160)}`);
 }
 
 export interface JsonChatOptions {

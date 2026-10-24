@@ -61,6 +61,7 @@ async function handleText(chatId: string, text: string): Promise<void> {
     }
     if (invalid.length > 0) blocks.push(`Немає в дайджесті: ${invalid.join(", ")}`);
     await sendText(chatId, blocks.join("\n\n"));
+    console.log(`[asist] teleprompter sent for ${numbers.join(",")} (digest has ${digest.news.length} items)`);
 }
 
 async function handle(request: Request): Promise<Response> {

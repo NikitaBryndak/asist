@@ -37,7 +37,10 @@ export function fitTeleprompter(text: string, max: number = TELEPROMPTER_MAX): s
 /** Short Ukrainian teleprompter text (at most TELEPROMPTER_MAX characters) about one news item. */
 export async function makeTeleprompter(item: DigestNewsItem): Promise<string> {
     const source = `${item.title}. ${item.summary}${item.action ? ` Що робити: ${item.action}` : ""}`;
-    const prompt = `Напиши текст для телесуфлера директора турагентства українською: 1-2 речення, до ${TELEPROMPTER_MAX} символів, лише факти з тексту нижче, без вигаданих цифр, без посилань і markdown.\n\nНовина: ${source}`;
+    const prompt = `Напиши текст для телесуфлера директора турагентства українською: 1-2 речення, до ${TELEPROMPTER_MAX} символів, лише факти з тексту нижче, без вигаданих цифр, без посилань і markdown.
+Відповідай лише JSON-обʼєктом виду {"text": "готовий текст"} — без пояснень і без markdown.
+
+Новина: ${source}`;
     const raw = (await chatJson({ user: prompt, service: "reply", temperature: 0.2, timeoutMs: 60_000 })) as { text?: unknown };
     if (typeof raw.text !== "string" || !raw.text.trim()) throw new Error("OpenRouter returned empty teleprompter text");
     return fitTeleprompter(raw.text);
