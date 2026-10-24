@@ -217,8 +217,8 @@ export function parseDigest(raw: RawDigest, byId: Map<string, DigestInputPost>, 
     return { headline, news, useful, bestOffer, script };
 }
 
-async function generateJson(prompt: string): Promise<RawDigest> {
-    return (await chatJson({ system: SYSTEM_PROMPT, user: prompt, service: "digest", temperature: 0.2 })) as RawDigest;
+async function generateJson(prompt: string, model?: string): Promise<RawDigest> {
+    return (await chatJson({ system: SYSTEM_PROMPT, user: prompt, service: "digest", temperature: 0.2, model })) as RawDigest;
 }
 
 /** Day label in Kyiv time, e.g. "21 жовтня". */
@@ -227,8 +227,14 @@ export function kyivDateLabel(now: Date = new Date()): string {
 }
 
 /** Builds the digest from posts; throws when OpenRouter is unavailable or returns unparseable JSON. */
-export async function buildDigest(posts: DigestInputPost[], hours: number, windowLabel?: string, dateLabel: string = kyivDateLabel()): Promise<DigestResult> {
+export async function buildDigest(
+    posts: DigestInputPost[],
+    hours: number,
+    windowLabel?: string,
+    dateLabel: string = kyivDateLabel(),
+    model?: string,
+): Promise<DigestResult> {
     const sorted = [...posts].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
     const { prompt, byId } = buildPrompt(sorted, hours, windowLabel);
-    return parseDigest(await generateJson(prompt), byId, `ГОЛОВНЕ на сьогодні ${dateLabel}`);
+    return parseDigest(await generateJson(prompt, model), byId, `ГОЛОВНЕ на сьогодні ${dateLabel}`);
 }

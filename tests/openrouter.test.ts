@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { chatJson, extractJson, openRouterModel } from "../src/openrouter.js";
+import { chatJson, extractJson, openRouterModel, providerSort } from "../src/openrouter.js";
 import { QuotaExhaustedError } from "../src/quota.js";
 import { formatQuotaAlert } from "../src/format.js";
 import { buildDigest, type DigestInputPost } from "../src/digest.js";
@@ -57,8 +57,9 @@ describe("chatJson", () => {
         expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
         expect(init.headers.authorization).toBe("Bearer test-key");
         const body = JSON.parse(init.body);
-        expect(body.model).toBe("google/gemini-2.5-flash");
+        expect(body.model).toBe("deepseek/deepseek-v3.2");
         expect(body.response_format).toEqual({ type: "json_object" });
+        expect(body.provider).toEqual({ sort: "price", require_parameters: true });
         expect(body.messages).toEqual([{ role: "system", content: "sys" }, { role: "user", content: "usr" }]);
     });
 
@@ -102,8 +103,21 @@ describe("chatJson", () => {
     });
 
     it("defaults the model and lets the environment override it", () => {
-        expect(openRouterModel(undefined)).toBe("google/gemini-2.5-flash");
+        expect(openRouterModel(undefined)).toBe("deepseek/deepseek-v3.2");
         expect(openRouterModel("anthropic/claude-sonnet-4")).toBe("anthropic/claude-sonnet-4");
+    });
+
+    it("lets one call pick its own model without touching the environment", async () => {
+        fetchMock.mockResolvedValue(answer('{"ok":true}'));
+        await chatJson({ user: "usr", service: "digest", model: "deepseek/deepseek-v4-flash-0731" });
+        expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("deepseek/deepseek-v4-flash-0731");
+    });
+
+    it("rates providers by price unless told otherwise", () => {
+        expect(providerSort(undefined)).toBe("price");
+        expect(providerSort("Latency")).toBe("latency");
+        expect(providerSort("throughput")).toBe("throughput");
+        expect(providerSort("nonsense")).toBe("price");
     });
 });
 

@@ -14,7 +14,8 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | Name | Purpose |
 |---|---|
 | `OPENROUTER_API_KEY` | OpenRouter key — the digest and the teleprompter replies (text). Paste it in Vercel → Settings → Environment Variables |
-| `OPENROUTER_MODEL` | Optional; default `google/gemini-2.5-flash` |
+| `OPENROUTER_MODEL` | Optional; default `deepseek/deepseek-v3.2` (set `google/gemini-2.5-flash` to go back) |
+| `OPENROUTER_PROVIDER_SORT` | Optional; `price` (default — cheapest host that supports JSON mode), `throughput` or `latency` |
 | `GEMINI_API_KEY` | Google AI key — audio only (Gemini TTS). Not needed while everyone is in `text` mode |
 | `TELEGRAM_BOT_TOKEN` | Your own bot from @BotFather |
 | `TELEGRAM_CHAT_IDS` | Comma separated chat ids of everyone who receives the digest; the first is the owner and also gets failure notices (`TELEGRAM_CHAT_ID` with one id still works) |
@@ -51,6 +52,7 @@ After each digest the bot asks the people in voice mode for news numbers. The di
 npm install
 npm test
 npm run digest:local        # real run against .env.local, sends to every id in TELEGRAM_CHAT_IDS
+npx tsx scripts/compare-models.ts 2026-10-23 deepseek/deepseek-v3.2 google/gemini-2.5-flash   # offline digest, sends nothing
 ```
 
 ## Limits

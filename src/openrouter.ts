@@ -3,17 +3,26 @@ import { OpenRouterHttpError, inspectOpenRouterFailure, retryDelayMs, toQuotaErr
 /**
  * OpenRouter chat completions (OpenAI-compatible) — the text engine for the digest and the teleprompter replies.
  * Audio stays on Gemini (`tts.ts`): OpenRouter has no speech-synthesis endpoint.
- * The key comes from OPENROUTER_API_KEY; OPENROUTER_MODEL overrides the default model.
+ * The key comes from OPENROUTER_API_KEY; OPENROUTER_MODEL overrides the default model and
+ * OPENROUTER_PROVIDER_SORT picks how OpenRouter ranks the hosts serving that model (price/throughput/latency).
  */
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_MODEL = "deepseek/deepseek-v3.2";
 const DEFAULT_ATTEMPTS = 3;
 const DEFAULT_TIMEOUT_MS = 90_000;
 const DEFAULT_RETRY_BASE_MS = 2_000;
 
 export function openRouterModel(env: string | undefined = process.env.OPENROUTER_MODEL): string {
     return env?.trim() || DEFAULT_MODEL;
+}
+
+export type ProviderSort = "price" | "throughput" | "latency";
+
+/** How OpenRouter ranks providers for one model; the cheapest host that supports our parameters is the default. */
+export function providerSort(env: string | undefined = process.env.OPENROUTER_PROVIDER_SORT): ProviderSort {
+    const value = env?.trim().toLowerCase();
+    return value === "throughput" || value === "latency" ? value : "price";
 }
 
 function apiKey(): string {
@@ -54,6 +63,8 @@ export function extractJson(content: string): unknown {
 
 export interface JsonChatOptions {
     user: string;
+    /** Overrides OPENROUTER_MODEL for this call (used by the offline model comparison). */
+    model?: string;
     /** Used in error messages and quota alerts: "digest" or "reply". */
     service: QuotaService;
     system?: string;
@@ -64,8 +75,7 @@ export interface JsonChatOptions {
     retryBaseMs?: number;
 }
 
-async function requestOnce(options: JsonChatOptions, key: string): Promise<unknown> {
-    const model = openRouterModel();
+async function requestOnce(options: JsonChatOptions, key: string, model: string): Promise<unknown> {
     const response = await fetch(ENDPOINT, {
         method: "POST",
         headers: {
@@ -77,6 +87,8 @@ async function requestOnce(options: JsonChatOptions, key: string): Promise<unkno
             model,
             temperature: options.temperature ?? 0.2,
             response_format: { type: "json_object" },
+            // Cheapest host by default, and only hosts that actually honour response_format (25+ serve some models).
+            provider: { sort: providerSort(), require_parameters: true },
             messages: [
                 ...(options.system ? [{ role: "system", content: options.system }] : []),
                 { role: "user", content: options.user },
@@ -95,12 +107,12 @@ async function requestOnce(options: JsonChatOptions, key: string): Promise<unkno
 /** Sends one chat request and returns the JSON answer; retries transient failures, reports exhausted credits as quota. */
 export async function chatJson(options: JsonChatOptions): Promise<unknown> {
     const key = apiKey(); // fail before any attempt: a missing key is not retryable
-    const model = openRouterModel();
+    const model = options.model?.trim() || openRouterModel();
     const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
         try {
-            return await requestOnce(options, key);
+            return await requestOnce(options, key, model);
         } catch (error) {
             lastError = error;
             const info = inspectOpenRouterFailure(error);
