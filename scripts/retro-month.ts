@@ -6,10 +6,11 @@
 import { scrapeChannel } from "../src/scrape.js";
 import { resolveChannels } from "../src/channels.js";
 import { buildDigest, type DigestInputPost } from "../src/digest.js";
-import { formatLinksMessages } from "../src/format.js";
+import { formatAudioCaption, formatLinksMessages } from "../src/format.js";
 import { speak } from "../src/tts.js";
 import { sendAudioFile, sendText } from "../src/telegram.js";
 import { resolveRecipients } from "../src/recipients.js";
+import { getModes } from "../src/prefs.js";
 
 const KYIV = "Europe/Kyiv";
 
@@ -50,6 +51,8 @@ for (const channel of channels) {
 console.log(`[retro] total ${arg} posts collected: ${totalPosts}`);
 
 const recipients = resolveRecipients();
+const modes = await getModes(recipients);
+const voiceRecipients = recipients.filter((chatId) => modes.get(chatId) === "voice");
 const summary: Array<{ day: string; posts: number; news?: number; audioOk?: boolean; error?: string }> = [];
 
 for (let d = 1; d <= daysInMonth; d += 1) {
@@ -63,18 +66,18 @@ for (let d = 1; d <= daysInMonth; d += 1) {
     const pretty = new Date(`${day}T12:00:00Z`).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: KYIV });
     try {
         console.log(`[retro] ${day}: digesting ${posts.length} posts…`);
-        const digest = await buildDigest(posts, 24, `за ${pretty}`);
+        const digest = await buildDigest(posts, 24, `за ${pretty}`, pretty);
         let audioOk = false;
-        if (digest.script) {
+        if (digest.script && voiceRecipients.length > 0) {
             try {
                 const speech = await speak(digest.script);
-                for (const chatId of recipients) {
+                for (const chatId of voiceRecipients) {
                     await sendAudioFile(chatId, speech.mp3, {
                         filename: `digest-${day}.mp3`,
                         title: `Головне за ${pretty}`,
                         performer: "Asist",
                         durationSec: speech.durationSec,
-                        caption: `<b>Головне за ${pretty}</b>\n${digest.headline.replace(/&/g, "&amp;").replace(/</g, "&lt;")}`.slice(0, 1000),
+                        caption: formatAudioCaption(digest),
                     });
                 }
                 audioOk = true;

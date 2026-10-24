@@ -2,12 +2,15 @@ import { timingSafeEqual } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { resolveRecipients } from "../src/recipients.js";
 import { digestDayKey, loadDigest } from "../src/store.js";
-import { downloadFile, sendText, type TgUpdate } from "../src/telegram.js";
-import { makeTeleprompter, parseNewsNumbers, pickNewsNumber } from "../src/voice.js";
+import { sendText, type TgUpdate } from "../src/telegram.js";
+import { makeTeleprompter, parseNewsNumbers } from "../src/voice.js";
+import { getMode, modeLabel, parseModeCommand, setMode, type DigestMode } from "../src/prefs.js";
 
 /**
- * Telegram webhook for replies from the director. Either a voice note or typed numbers ("1,3,6") name news items from
- * today's digest; the bot answers with the teleprompter text for each item. Accepted from every chat in TELEGRAM_CHAT_IDS.
+ * Telegram webhook for replies from the director.
+ * - /voice, /text, /mode, /start: switch or report the delivery mode (audio + text, or text only).
+ * - Typed numbers ("1 2 5 19"): teleprompter text for those digest items.
+ * Voice notes are not processed; accepted from every chat in TELEGRAM_CHAT_IDS.
  * Telegram must be registered with setWebhook(secret_token = TELEGRAM_WEBHOOK_SECRET).
  */
 
@@ -23,20 +26,20 @@ function escapeHtml(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-async function handleVoice(chatId: string, voice: { file_id: string; mime_type?: string }): Promise<void> {
-    const digest = await loadDigest(digestDayKey());
-    if (!digest || digest.news.length === 0) {
-        await sendText(chatId, "Сьогоднішнього дайджесту ще немає, спершу має прийти новина за добу.");
-        return;
+/** Saves the chosen mode and confirms it; the person is told when the switch did not stick. */
+async function applyMode(chatId: string, mode: DigestMode): Promise<void> {
+    try {
+        await setMode(chatId, mode);
+        await sendText(chatId, `Готово: дайджест приходитиме ${modeLabel(mode)}.`);
+    } catch (error) {
+        console.error("[asist] saving digest mode failed:", error);
+        await sendText(chatId, "Не вдалося зберегти вибір, спробуйте ще раз.");
     }
-    const { bytes } = await downloadFile(voice.file_id);
-    const number = await pickNewsNumber(bytes, voice.mime_type ?? "audio/ogg", digest.news.length);
-    if (number === null) {
-        await sendText(chatId, `Номер новини не розчула. Назвіть число від 1 до ${digest.news.length}.`);
-        return;
-    }
-    const text = await makeTeleprompter(digest.news[number - 1]);
-    await sendText(chatId, escapeHtml(text));
+}
+
+async function showMode(chatId: string): Promise<void> {
+    const mode = await getMode(chatId);
+    await sendText(chatId, `Зараз дайджест приходить ${modeLabel(mode)}.\nПеремикачі: /voice — аудіо і текст, /text — лише текст без аудіо.`);
 }
 
 /** Typed numbers ("1,3,6,16"): one message with the teleprompter text of each named item, in the order typed. */
@@ -48,7 +51,7 @@ async function handleText(chatId: string, text: string): Promise<void> {
     }
     const { numbers, invalid } = parseNewsNumbers(text, digest.news.length);
     if (numbers.length === 0) {
-        await sendText(chatId, `Напишіть номери новин від 1 до ${digest.news.length} через кому, наприклад 1,3,6.`);
+        await sendText(chatId, `Напишіть номери новин від 1 до ${digest.news.length} через пробіл або кому, наприклад 1 2 5 19.`);
         return;
     }
     const blocks: string[] = [];
@@ -72,10 +75,13 @@ async function handle(request: Request): Promise<Response> {
     if (!resolveRecipients().includes(chatId)) return new Response("ok");
 
     let job: Promise<void>;
-    if (message.voice) {
-        job = handleVoice(chatId, message.voice);
+    const command = parseModeCommand(message.text);
+    if (command) {
+        job = command.kind === "set" ? applyMode(chatId, command.mode) : showMode(chatId);
     } else if (message.text) {
         job = handleText(chatId, message.text);
+    } else if (message.voice) {
+        job = sendText(chatId, "Голосові повідомлення я не обробляю. Напишіть номери новин через пробіл, наприклад: 1 2 5 19.");
     } else {
         return new Response("ok");
     }

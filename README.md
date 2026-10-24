@@ -19,6 +19,7 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | `CRON_SECRET` | Shared secret; cron-job.org sends `Authorization: Bearer <CRON_SECRET>` |
 | `DIGEST_CHANNELS` | Optional comma list, overrides `src/channels.ts` |
 | `ASIST_TTS_MODEL`, `ASIST_TTS_VOICE` | Optional; default `gemini-2.5-pro-preview-tts` / `Charon` (male) |
+| `DIGEST_MODE` | Optional; `voice` (default: audio + text) or `text` (text only). Default for people who have not switched it in the chat with `/voice` / `/text` |
 
 ## Setup
 1. Create a bot with @BotFather. Every recipient opens it and sends `/start` (Telegram bots cannot message people first).
@@ -29,9 +30,17 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 ## Endpoint
 `POST|GET /api/digest[?hours=24][&sync=1]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
 
-## Voice replies
-After each digest the bot asks for a news number. The director answers with a voice note naming it (1-N); the bot replies with a text of at most 180 characters about that item (teleprompter). Accepted from every id in `TELEGRAM_CHAT_IDS`.
-- The digest is stored as `digest/<Kyiv date>.json` in a private Vercel Blob store (`BLOB_STORE_ID` connected to the project; the function uses OIDC, no read-write token). A storage failure does not stop the digest; the voice prompt is then not sent.
+## Voice or text: the mode toggle
+Each recipient chooses what the daily run sends them, by messaging the bot:
+- `/voice` — the audio digest plus the text list with links (default).
+- `/text` — only the text list with links; **no audio is requested from Gemini TTS for that person**.
+- `/mode` (also `/start`) — shows the current mode and the two switches.
+
+The choice is stored per chat as `prefs/<chatId>.json` in the private Blob store, so it survives deployments; the digest overrides nothing at runtime except which chats get the audio. If the store cannot be read, the run falls back to `DIGEST_MODE` and still delivers. When **every** recipient is in `text` mode, `speak()` is never called — the run spends nothing on TTS and reports `audio.skipped` in the summary.
+
+## Replies: typed news numbers
+After each digest the bot asks the people in voice mode for news numbers. The director types them (`1`, `1 2 5 19`, `1,3,6`); the bot answers with the teleprompter text (at most 180 characters) about each named item. Voice notes are not processed — the bot replies asking for typed numbers instead.
+- The digest is stored as `digest/<Kyiv date>.json` in a private Vercel Blob store (`BLOB_STORE_ID` connected to the project; the function uses OIDC, no read-write token). A storage failure does not stop the digest; the number prompt is then not sent.
 - Webhook: `POST /api/telegram` checks `X-Telegram-Bot-Api-Secret-Token` against `TELEGRAM_WEBHOOK_SECRET`. Register once with `https://api.telegram.org/bot<TOKEN>/setWebhook`: `url=https://<domain>/api/telegram`, `secret_token=<TELEGRAM_WEBHOOK_SECRET>`, `allowed_updates=["message"]`.
 
 ## Local

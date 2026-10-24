@@ -7,6 +7,7 @@ import { scrapeChannels } from "./scrape.js";
 import { sendAudioFile, sendText } from "./telegram.js";
 import { speak, type SpeechResult } from "./tts.js";
 import { digestDayKey, saveDigest } from "./store.js";
+import { DEFAULT_MODE, getModes, type DigestMode } from "./prefs.js";
 
 export const DEFAULT_WINDOW_HOURS = 24;
 export const MAX_WINDOW_HOURS = 72;
@@ -16,19 +17,22 @@ export interface RunSummary {
     channelsFailed: Array<{ channel: string; error: string }>;
     postCount: number;
     newsCount: number;
-    audio: { ok: boolean; durationSec?: number; error?: string };
-    deliveries: Array<{ chatId: string; ok: boolean; error?: string }>;
+    audio: { ok: boolean; durationSec?: number; error?: string; skipped?: string };
+    deliveries: Array<{ chatId: string; mode: DigestMode; ok: boolean; error?: string }>;
     /** Digest saved for the voice reply; false means voice replies are unavailable today (delivery still happened). */
     stored: boolean;
 }
 
 /**
- * Scrape channels -> Gemini digest of ALL posts -> Gemini TTS -> Telegram (audio, then text with links) to every recipient.
+ * Scrape channels -> Gemini digest of ALL posts -> Gemini TTS (only when someone is in voice mode) -> Telegram:
+ * audio to the recipients in voice mode, the text with links to everyone.
  * A TTS failure is not fatal: the text digest with links is still delivered. A Gemini quota hit (429) in either
  * Gemini step is reported to every recipient: TTS right here, the digest via the caller's notifyFailure.
  */
 export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<RunSummary> {
     const recipients = resolveRecipients(); // fail fast, before spending scrape/Gemini time
+    const modes = await getModes(recipients);
+    const wantsVoice = recipients.filter((chatId) => modes.get(chatId) === "voice");
     const scraped = await scrapeChannels(resolveChannels(), hours);
     const failed = scraped.filter((r) => r.error).map((r) => ({ channel: r.channel, error: r.error as string }));
     if (failed.length === scraped.length) {
@@ -52,7 +56,10 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
     let speech: SpeechResult | null = null;
     let quotaAlert: QuotaExhaustedError | null = null;
     let audio: RunSummary["audio"] = { ok: false, error: "немає тексту для озвучення" };
-    if (digest.script) {
+    if (digest.script && wantsVoice.length === 0) {
+        // Text-only day: nobody wants audio, so TTS is never requested (no Gemini TTS tokens spent).
+        audio = { ok: false, skipped: "усі отримувачі в текстовому режимі" };
+    } else if (digest.script) {
         try {
             speech = await speak(digest.script);
             audio = { ok: true, durationSec: speech.durationSec };
@@ -68,18 +75,19 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
     const filename = `digest-${new Date().toISOString().slice(0, 10)}.mp3`;
     const deliveries: RunSummary["deliveries"] = [];
     for (const chatId of recipients) {
+        const mode = modes.get(chatId) ?? DEFAULT_MODE;
         try {
-            if (speech) {
+            if (speech && mode === "voice") {
                 await sendAudioFile(chatId, speech.mp3, { filename, title: "Новини за добу", performer: "Asist", durationSec: speech.durationSec, caption });
             }
             for (const text of messages) await sendText(chatId, text);
-            if (stored && digest.news.length > 0) {
+            if (stored && mode === "voice" && digest.news.length > 0) {
                 await sendText(chatId, `🎙 Голосом назвіть номер новини (1–${digest.news.length}), і я пришлю текст для телесуфлера.`);
             }
-            deliveries.push({ chatId, ok: true });
+            deliveries.push({ chatId, mode, ok: true });
         } catch (error) {
             // One unreachable person (e.g. never pressed /start) must not block the others.
-            deliveries.push({ chatId, ok: false, error: error instanceof Error ? error.message : String(error) });
+            deliveries.push({ chatId, mode, ok: false, error: error instanceof Error ? error.message : String(error) });
         }
     }
     // After the digest itself, so the recipients get the news first and then learn why the audio is missing.
