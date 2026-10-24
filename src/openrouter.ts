@@ -10,7 +10,9 @@ import { OpenRouterHttpError, inspectOpenRouterFailure, retryDelayMs, toQuotaErr
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_MODEL = "deepseek/deepseek-v4-flash-0731";
 const DEFAULT_ATTEMPTS = 3;
-const DEFAULT_TIMEOUT_MS = 90_000;
+const DEFAULT_TIMEOUT_MS = 60_000;
+/** The digest JSON is a few thousand tokens; without a cap providers may reserve the model maximum (131k) and stall. */
+const DEFAULT_MAX_TOKENS = 8192;
 const DEFAULT_RETRY_BASE_MS = 2_000;
 
 export function openRouterModel(env: string | undefined = process.env.OPENROUTER_MODEL): string {
@@ -71,6 +73,8 @@ export interface JsonChatOptions {
     temperature?: number;
     attempts?: number;
     timeoutMs?: number;
+    /** Output cap sent as max_tokens; defaults to 8192. */
+    maxTokens?: number;
     /** First retry wait; doubles per attempt. Overridden in tests. */
     retryBaseMs?: number;
 }
@@ -86,6 +90,7 @@ async function requestOnce(options: JsonChatOptions, key: string, model: string)
         body: JSON.stringify({
             model,
             temperature: options.temperature ?? 0.2,
+            max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
             response_format: { type: "json_object" },
             // Cheapest host by default, and only hosts that actually honour response_format (25+ serve some models).
             provider: { sort: providerSort(), require_parameters: true },
@@ -109,6 +114,7 @@ export async function chatJson(options: JsonChatOptions): Promise<unknown> {
     const key = apiKey(); // fail before any attempt: a missing key is not retryable
     const model = options.model?.trim() || openRouterModel();
     const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
+    const started = Date.now();
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
         try {
@@ -116,11 +122,13 @@ export async function chatJson(options: JsonChatOptions): Promise<unknown> {
         } catch (error) {
             lastError = error;
             const info = inspectOpenRouterFailure(error);
+            console.error(`[asist] OpenRouter ${options.service} attempt ${attempt}/${attempts} failed after ${Date.now() - started}ms: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`);
             // Out of credits: waiting is pointless. A rate limit gets the remaining attempts, then counts as exhausted.
             if (info.quota && (info.daily || attempt === attempts)) throw toQuotaError(options.service, model, error, info, "openrouter");
             if (info.retryable === false) throw error;
             if (attempt < attempts) await sleep(retryDelayMs(info, (options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS) * attempt));
         }
     }
-    throw lastError instanceof Error ? lastError : new Error("OpenRouter call failed");
+    const reason = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(`OpenRouter ${options.service} (${model}) failed after ${attempts} attempts in ${Date.now() - started}ms: ${reason}`);
 }

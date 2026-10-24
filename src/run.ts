@@ -21,6 +21,8 @@ export interface RunSummary {
     deliveries: Array<{ chatId: string; mode: DigestMode; ok: boolean; error?: string }>;
     /** Digest saved for the voice reply; false means voice replies are unavailable today (delivery still happened). */
     stored: boolean;
+    /** Wall-clock split of the run, for diagnosing slow days. */
+    timings: { scrapeMs: number; digestMs: number };
 }
 
 export interface DigestOptions {
@@ -46,7 +48,9 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
     const modes = await getModes(recipients);
     const wantsVoice = recipients.filter((chatId) => modes.get(chatId) === "voice");
     const untilMs = options.untilMs ?? Date.now();
+    const scrapeStarted = Date.now();
     const scraped = await scrapeChannelsBetween(resolveChannels(), untilMs - hours * 3_600_000, untilMs);
+    const scrapeMs = Date.now() - scrapeStarted;
     const failed = scraped.filter((r) => r.error).map((r) => ({ channel: r.channel, error: r.error as string }));
     if (failed.length === scraped.length) {
         throw new Error(`Жоден канал не вдалося прочитати: ${failed.map((f) => `${f.channel}: ${f.error}`).join("; ")}`);
@@ -59,7 +63,9 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
         throw new Error(options.dateLabel ? `За ${options.dateLabel} у каналах немає постів` : `За останні ${hours} год у каналах немає постів`);
     }
 
+    const digestStarted = Date.now();
     const digest = await buildDigest(posts, hours, options.windowLabel, options.dateLabel);
+    const digestMs = Date.now() - digestStarted;
     const dayKey = options.dayKey ?? digestDayKey();
     const stored = await saveDigest(dayKey, digest).then(
         () => true,
@@ -120,6 +126,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
         audio,
         deliveries,
         stored,
+        timings: { scrapeMs, digestMs },
     };
 }
 
