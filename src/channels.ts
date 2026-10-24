@@ -17,6 +17,7 @@ export const DEFAULT_CHANNELS = [
     "tour_company_center",
     "galleryoftravel",
     "cruise_ukraine",
+    "toursecta",
 ] as const;
 
 /** Channels from DIGEST_CHANNELS (comma/newline separated) when set, else the defaults. Invalid entries throw. */
