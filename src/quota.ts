@@ -1,10 +1,11 @@
 /**
- * Detection of "Gemini quota used up / billing needed" failures (HTTP 429, RESOURCE_EXHAUSTED).
- * Both Gemini callers (digest via the SDK, TTS via fetch) classify their failures here, so the
- * pipeline can tell the recipients to pay instead of failing with an anonymous error.
+ * Detection of "quota used up / billing needed" failures for both providers: Gemini (text-to-speech)
+ * and OpenRouter (digest, teleprompter). Classified here so the pipeline can tell the recipients to
+ * pay instead of failing with an anonymous error.
  */
 
-export type QuotaService = "digest" | "tts";
+export type QuotaService = "digest" | "tts" | "reply";
+export type LlmProvider = "gemini" | "openrouter";
 
 /** Longest we wait for a per-minute limit to clear between attempts. */
 const MAX_QUOTA_WAIT_MS = 30_000;
@@ -15,11 +16,23 @@ export class QuotaExhaustedError extends Error {
         readonly model: string,
         /** Google's own explanation, if any. */
         readonly detail: string,
-        /** True when waiting will not help (daily cap, or the model has no free quota at all). */
+        /** True when waiting will not help (daily cap, depleted credits, or the model has no free quota at all). */
         readonly daily: boolean,
+        readonly provider: LlmProvider = "gemini",
     ) {
-        super(`Gemini quota exhausted (${service}, ${model}): ${detail}`);
+        super(`${provider} quota exhausted (${service}, ${model}): ${detail}`);
         this.name = "QuotaExhaustedError";
+    }
+}
+
+/** Non-2xx answer from the OpenRouter REST API. */
+export class OpenRouterHttpError extends Error {
+    constructor(
+        readonly status: number,
+        readonly body: string,
+    ) {
+        super(`OpenRouter HTTP ${status}: ${body.slice(0, 200)}`);
+        this.name = "OpenRouterHttpError";
     }
 }
 
@@ -41,7 +54,9 @@ export interface FailureInfo {
     /** Waiting will not help: daily cap or `limit: 0` (model not available on the free tier). */
     daily: boolean;
     retryAfterMs?: number;
-    /** Human-readable reason from Google, trimmed. */
+    /** False when repeating the request cannot help (bad key, bad request). */
+    retryable?: boolean;
+    /** Human-readable reason from the provider, trimmed. */
     detail: string;
 }
 
@@ -77,16 +92,38 @@ export function inspectFailure(error: unknown): FailureInfo {
     };
 }
 
+/** Failure info for an OpenRouter call: 402 = credits gone, 429 = rate limit, 4xx = do not retry, 5xx = transient. */
+export function inspectOpenRouterFailure(error: unknown): FailureInfo {
+    const status = error instanceof OpenRouterHttpError ? error.status : undefined;
+    const raw = error instanceof OpenRouterHttpError ? error.body || error.message : error instanceof Error ? error.message : String(error);
+    const credits = status === 402 || /insufficient credits|out of credits|payment required/i.test(raw);
+    const quota = credits || status === 429;
+    const delay = /"retry[_-]?after"?\s*:\s*"?(\d+(?:\.\d+)?)s?"?/i.exec(raw) ?? /try again in (\d+(?:\.\d+)?)s/i.exec(raw);
+    return {
+        quota,
+        daily: credits || /per[- ]?day|daily/i.test(raw),
+        retryAfterMs: delay ? Math.round(Number(delay[1]) * 1000) : undefined,
+        retryable: status === undefined || status === 429 || status >= 500,
+        detail: messageOf(raw).replace(/\s+/g, " ").trim().slice(0, 300),
+    };
+}
+
 /** Wait before the next attempt: `baseMs`, or Google's retry hint (capped) for a quota hit. */
 export function retryDelayMs(info: FailureInfo, baseMs: number): number {
     return info.quota ? Math.min(Math.max(baseMs, info.retryAfterMs ?? 0), MAX_QUOTA_WAIT_MS) : baseMs;
 }
 
 /**
- * Converts a final Gemini failure into QuotaExhaustedError when it is a quota hit.
+ * Converts a final provider failure into QuotaExhaustedError when it is a quota hit.
  * Returns the original error otherwise.
  */
-export function toQuotaError(service: QuotaService, model: string, error: unknown, info: FailureInfo = inspectFailure(error)): Error {
-    if (info.quota) return new QuotaExhaustedError(service, model, info.detail, info.daily);
+export function toQuotaError(
+    service: QuotaService,
+    model: string,
+    error: unknown,
+    info: FailureInfo = inspectFailure(error),
+    provider: LlmProvider = "gemini",
+): Error {
+    if (info.quota) return new QuotaExhaustedError(service, model, info.detail, info.daily, provider);
     return error instanceof Error ? error : new Error(String(error));
 }

@@ -59,19 +59,27 @@ export function formatLinksMessages(digest: DigestResult): string[] {
     return messages;
 }
 
-const BILLING_URL = "https://ai.google.dev/gemini-api/docs/billing";
+const BILLING_LINKS = {
+    gemini: { title: "Ліміт Google Gemini вичерпано", url: "https://ai.google.dev/gemini-api/docs/billing", label: "Gemini API billing" },
+    openrouter: { title: "Ліміт OpenRouter вичерпано", url: "https://openrouter.ai/credits", label: "OpenRouter credits" },
+} as const;
 
-/** Notice for every recipient: Gemini refused with a quota/429 error, so the free allowance is used up and billing is needed. */
+/** Notice for every recipient: the provider refused for a quota/billing reason, so money has to be added. */
 export function formatQuotaAlert(error: QuotaExhaustedError): string {
-    const consequence = error.service === "digest" ? "Дайджест за добу не створено." : "Текстовий дайджест надіслано, але без аудіо.";
+    const billing = BILLING_LINKS[error.provider];
+    const consequence = {
+        digest: "Дайджест за добу не створено.",
+        tts: "Текстовий дайджест надіслано, але без аудіо.",
+        reply: "Відповідь на номер новини не створено.",
+    }[error.service];
     const reason = error.daily
-        ? "Денний ліміт вичерпано, або для цієї моделі безкоштовної квоти немає."
-        : "Google відхиляє запити через ліміт (429), повторні спроби не допомогли.";
+        ? "Ліміт або баланс вичерпано, повторні спроби не допоможуть."
+        : "Провайдер відхиляє запити через ліміт (429), повторні спроби не допомогли.";
     const lines = [
-        "⚠️ <b>Ліміт Google Gemini вичерпано</b>",
+        `⚠️ <b>${billing.title}</b>`,
         consequence,
         `${reason} Модель: <code>${escapeHtml(error.model)}</code>.`,
-        `Щоб дайджест працював далі, потрібно підключити оплату: <a href="${BILLING_URL}">Gemini API billing</a>.`,
+        `Щоб дайджест працював далі, потрібно поповнити баланс: <a href="${billing.url}">${billing.label}</a>.`,
     ];
     if (error.detail) lines.push(`<i>${escapeHtml(error.detail)}</i>`);
     return lines.join("\n").slice(0, TELEGRAM_TEXT_LIMIT);

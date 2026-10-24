@@ -1,9 +1,8 @@
-import { GoogleGenerativeAI, SchemaType, type Schema } from "@google/generative-ai";
-import { inspectFailure, retryDelayMs, toQuotaError } from "./quota.js";
+import { chatJson } from "./openrouter.js";
 import type { ChannelPost } from "./scrape.js";
 
 /**
- * Gemini headline-news digest over scraped channel posts.
+ * Headline-news digest over scraped channel posts, generated through OpenRouter.
  * Sources are referenced by short ids (m1, m2, …) and resolved to real URLs server-side,
  * so the model never has to write (or invent) a link.
  */
@@ -51,11 +50,8 @@ export interface DigestInputPost extends ChannelPost {
     label: string;
 }
 
-const MODEL = "gemini-2.5-flash";
 const MAX_POST_CHARS = 1500;
 const MAX_INPUT_CHARS = 600_000;
-const CALL_TIMEOUT_MS = 90_000;
-const ATTEMPTS = 3;
 const SPOTLIGHT_TITLE_MAX = 90;
 const SPOTLIGHT_SUMMARY_MAX = 140;
 const CLOSING_MAX = 120;
@@ -77,48 +73,6 @@ const SYSTEM_PROMPT = `Ти особистий секретар директор
 - "sources": ідентифікатори повідомлень (поле id у вхідних даних, наприклад "m12"), на яких ґрунтується пункт. Лише ті, що справді згадані.
 - Сортуй news: спершу "critical", далі "important", далі "regular".
 - Мова відповіді: українська.`;
-
-const SPOTLIGHT_SCHEMA: Schema = {
-    type: SchemaType.OBJECT,
-    nullable: true,
-    properties: {
-        title: { type: SchemaType.STRING },
-        summary: { type: SchemaType.STRING },
-        sources: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
-    },
-    required: ["title", "summary", "sources"],
-};
-
-const BEST_OFFER_SCHEMA: Schema = {
-    type: SchemaType.OBJECT,
-    nullable: true,
-    properties: { sources: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } } },
-    required: ["sources"],
-};
-
-const RESPONSE_SCHEMA: Schema = {
-    type: SchemaType.OBJECT,
-    properties: {
-        news: {
-            type: SchemaType.ARRAY,
-            items: {
-                type: SchemaType.OBJECT,
-                properties: {
-                    importance: { type: SchemaType.STRING, format: "enum", enum: ["critical", "important", "regular"] },
-                    title: { type: SchemaType.STRING },
-                    summary: { type: SchemaType.STRING },
-                    action: { type: SchemaType.STRING },
-                    sources: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
-                },
-                required: ["importance", "title", "summary", "sources"],
-            },
-        },
-        useful: SPOTLIGHT_SCHEMA,
-        bestOffer: BEST_OFFER_SCHEMA,
-        closing: { type: SchemaType.STRING },
-    },
-    required: ["news", "closing"],
-};
 
 interface RawNews {
     importance?: unknown;
@@ -264,31 +218,7 @@ export function parseDigest(raw: RawDigest, byId: Map<string, DigestInputPost>, 
 }
 
 async function generateJson(prompt: string): Promise<RawDigest> {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) throw new Error("GEMINI_API_KEY is not configured");
-    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
-        model: MODEL,
-        systemInstruction: SYSTEM_PROMPT,
-        generationConfig: { responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA, temperature: 0.2 },
-    });
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-        try {
-            const result = await model.generateContent(prompt, { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-            return JSON.parse(result.response.text()) as RawDigest;
-        } catch (error) {
-            lastError = error;
-            const info = inspectFailure(error);
-            // Daily cap / no free quota: waiting is pointless. A per-minute limit gets the attempts, then counts as exhausted too.
-            if (info.quota && (info.daily || attempt === ATTEMPTS)) throw toQuotaError("digest", MODEL, error, info);
-            if (attempt < ATTEMPTS) {
-                const { promise, resolve } = Promise.withResolvers<void>();
-                setTimeout(resolve, retryDelayMs(info, 2_000 * attempt));
-                await promise;
-            }
-        }
-    }
-    throw lastError instanceof Error ? lastError : new Error("Gemini digest failed");
+    return (await chatJson({ system: SYSTEM_PROMPT, user: prompt, service: "digest", temperature: 0.2 })) as RawDigest;
 }
 
 /** Day label in Kyiv time, e.g. "21 жовтня". */
@@ -296,7 +226,7 @@ export function kyivDateLabel(now: Date = new Date()): string {
     return now.toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "Europe/Kyiv" });
 }
 
-/** Builds the digest from posts; throws when Gemini is unavailable or returns unparseable JSON. */
+/** Builds the digest from posts; throws when OpenRouter is unavailable or returns unparseable JSON. */
 export async function buildDigest(posts: DigestInputPost[], hours: number, windowLabel?: string, dateLabel: string = kyivDateLabel()): Promise<DigestResult> {
     const sorted = [...posts].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
     const { prompt, byId } = buildPrompt(sorted, hours, windowLabel);

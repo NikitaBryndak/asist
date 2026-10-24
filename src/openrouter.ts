@@ -1,0 +1,114 @@
+import { OpenRouterHttpError, inspectOpenRouterFailure, retryDelayMs, toQuotaError, type QuotaService } from "./quota.js";
+
+/**
+ * OpenRouter chat completions (OpenAI-compatible) — the text engine for the digest and the teleprompter replies.
+ * Audio stays on Gemini (`tts.ts`): OpenRouter has no speech-synthesis endpoint.
+ * The key comes from OPENROUTER_API_KEY; OPENROUTER_MODEL overrides the default model.
+ */
+
+const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
+const DEFAULT_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_ATTEMPTS = 3;
+const DEFAULT_TIMEOUT_MS = 90_000;
+const DEFAULT_RETRY_BASE_MS = 2_000;
+
+export function openRouterModel(env: string | undefined = process.env.OPENROUTER_MODEL): string {
+    return env?.trim() || DEFAULT_MODEL;
+}
+
+function apiKey(): string {
+    const key = process.env.OPENROUTER_API_KEY?.trim();
+    if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
+    return key;
+}
+
+function sleep(ms: number): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, ms);
+    return promise;
+}
+
+/** Pulls a JSON value out of a model answer, tolerating ``` fences and prose around the object. */
+export function extractJson(content: string): unknown {
+    const text = content.trim();
+    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1];
+    for (const candidate of [fenced, text]) {
+        if (!candidate) continue;
+        try {
+            return JSON.parse(candidate);
+        } catch {
+            // try the braces inside it
+        }
+        const start = candidate.indexOf("{");
+        const end = candidate.lastIndexOf("}");
+        if (start >= 0 && end > start) {
+            try {
+                return JSON.parse(candidate.slice(start, end + 1));
+            } catch {
+                // fall through to the next candidate
+            }
+        }
+    }
+    throw new Error("OpenRouter answer is not JSON");
+}
+
+export interface JsonChatOptions {
+    user: string;
+    /** Used in error messages and quota alerts: "digest" or "reply". */
+    service: QuotaService;
+    system?: string;
+    temperature?: number;
+    attempts?: number;
+    timeoutMs?: number;
+    /** First retry wait; doubles per attempt. Overridden in tests. */
+    retryBaseMs?: number;
+}
+
+async function requestOnce(options: JsonChatOptions, key: string): Promise<unknown> {
+    const model = openRouterModel();
+    const response = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: {
+            authorization: `Bearer ${key}`,
+            "content-type": "application/json",
+            "X-Title": "asist digest",
+        },
+        body: JSON.stringify({
+            model,
+            temperature: options.temperature ?? 0.2,
+            response_format: { type: "json_object" },
+            messages: [
+                ...(options.system ? [{ role: "system", content: options.system }] : []),
+                { role: "user", content: options.user },
+            ],
+        }),
+        signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new OpenRouterHttpError(response.status, await response.text());
+    const body = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }>; error?: { message?: unknown } };
+    if (body.error) throw new OpenRouterHttpError(response.status, JSON.stringify(body.error));
+    const content = body.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) throw new Error(`OpenRouter (${model}) returned an empty answer`);
+    return extractJson(content);
+}
+
+/** Sends one chat request and returns the JSON answer; retries transient failures, reports exhausted credits as quota. */
+export async function chatJson(options: JsonChatOptions): Promise<unknown> {
+    const key = apiKey(); // fail before any attempt: a missing key is not retryable
+    const model = openRouterModel();
+    const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        try {
+            return await requestOnce(options, key);
+        } catch (error) {
+            lastError = error;
+            const info = inspectOpenRouterFailure(error);
+            // Out of credits: waiting is pointless. A rate limit gets the remaining attempts, then counts as exhausted.
+            if (info.quota && (info.daily || attempt === attempts)) throw toQuotaError(options.service, model, error, info, "openrouter");
+            if (info.retryable === false) throw error;
+            if (attempt < attempts) await sleep(retryDelayMs(info, (options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS) * attempt));
+        }
+    }
+    throw lastError instanceof Error ? lastError : new Error("OpenRouter call failed");
+}

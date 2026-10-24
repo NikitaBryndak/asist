@@ -1,7 +1,7 @@
 /**
  * One-off ops tool: generate and send a per-day digest for every full calendar day of a past month (Kyiv time).
  * Scrapes every channel once back to the start of the month, then builds one Gemini digest + TTS per day.
- * Usage: GEMINI_API_KEY=... TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_IDS=... npx tsx scripts/retro-month.ts 2026-10
+ * Usage: OPENROUTER_API_KEY=... TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_IDS=... npx tsx scripts/retro-month.ts 2026-10
  */
 import { scrapeChannel } from "../src/scrape.js";
 import { resolveChannels } from "../src/channels.js";
