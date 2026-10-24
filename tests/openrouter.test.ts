@@ -61,6 +61,7 @@ describe("chatJson", () => {
         expect(body.response_format).toEqual({ type: "json_object" });
         expect(body.max_tokens).toBe(8192);
         expect(body.provider).toEqual({ sort: "price", require_parameters: true });
+        expect(body.reasoning).toEqual({ enabled: false });
         expect(body.messages).toEqual([{ role: "system", content: "sys" }, { role: "user", content: "usr" }]);
     });
 

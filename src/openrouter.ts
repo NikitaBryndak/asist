@@ -92,6 +92,8 @@ async function requestOnce(options: JsonChatOptions, key: string, model: string)
             temperature: options.temperature ?? 0.2,
             max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
             response_format: { type: "json_object" },
+            // Reasoning models (DeepSeek V4 Flash) otherwise spend the whole token budget thinking and return empty content.
+            reasoning: { enabled: false },
             // Cheapest host by default, and only hosts that actually honour response_format (25+ serve some models).
             provider: { sort: providerSort(), require_parameters: true },
             messages: [
@@ -102,10 +104,20 @@ async function requestOnce(options: JsonChatOptions, key: string, model: string)
         signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
     if (!response.ok) throw new OpenRouterHttpError(response.status, await response.text());
-    const body = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }>; error?: { message?: unknown } };
+    const body = (await response.json()) as {
+        choices?: Array<{ message?: { content?: unknown; reasoning?: unknown }; finish_reason?: unknown }>;
+        error?: { message?: unknown };
+        provider?: unknown;
+    };
     if (body.error) throw new OpenRouterHttpError(response.status, JSON.stringify(body.error));
-    const content = body.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) throw new Error(`OpenRouter (${model}) returned an empty answer`);
+    const choice = body.choices?.[0];
+    const content = choice?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+        const reasoning = typeof choice?.message?.reasoning === "string" ? choice.message.reasoning.length : 0;
+        throw new Error(
+            `OpenRouter (${model}, provider ${String(body.provider ?? "?")}) returned an empty answer: finish_reason=${String(choice?.finish_reason ?? "?")}, reasoningChars=${reasoning}`,
+        );
+    }
     return extractJson(content);
 }
 
