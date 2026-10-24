@@ -28,7 +28,8 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 4. On cron-job.org create a job: `POST https://<your-domain>/api/digest`, header `Authorization: Bearer <CRON_SECRET>`, daily at the time you want. The endpoint answers `202` immediately and finishes in the background (1-3 min); failures are sent to your chat.
 
 ## Endpoint
-`POST|GET /api/digest[?hours=24][&sync=1]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
+`POST|GET /api/digest[?hours=24][&sync=1][&day=YYYY-MM-DD]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
+`day` rebuilds that whole Kyiv calendar day (DST-aware: 23, 24 or 25 h) as if it were today's run: same pipeline, the day's headline, stored under `digest/<day>.json`, delivered now. The day must already be over.
 
 ## Voice or text: the mode toggle
 Each recipient chooses what the daily run sends them, by messaging the bot:

@@ -11,7 +11,7 @@ const { speakMock, sendAudioMock, sendTextMock } = vi.hoisted(() => ({
 vi.mock("../src/tts.js", () => ({ speak: speakMock }));
 vi.mock("../src/telegram.js", () => ({ sendText: sendTextMock, sendAudioFile: sendAudioMock }));
 vi.mock("../src/scrape.js", () => ({
-    scrapeChannels: vi.fn(async () => [{ channel: "c", posts: [{ id: "m1", text: "Новина", date: new Date().toISOString(), links: [] }] }]),
+    scrapeChannelsBetween: vi.fn(async () => [{ channel: "c", posts: [{ id: "m1", text: "Новина", date: new Date().toISOString(), links: [] }] }]),
 }));
 vi.mock("../src/digest.js", () => ({
     buildDigest: vi.fn(async () => ({

@@ -97,8 +97,13 @@ function pause(ms: number): Promise<void> {
     return promise;
 }
 
-/** Posts of one public channel newer than `sinceMs` (pages newest-first). */
-export async function scrapeChannel(channel: string, sinceMs: number, maxPages = MAX_PAGES): Promise<ChannelScrapeResult> {
+/** Posts of one public channel inside [sinceMs, untilMs] (pages newest-first). */
+export async function scrapeChannel(
+    channel: string,
+    sinceMs: number,
+    maxPages = MAX_PAGES,
+    untilMs = Number.POSITIVE_INFINITY,
+): Promise<ChannelScrapeResult> {
     const collected: ChannelPost[] = [];
     try {
         let before: number | undefined;
@@ -117,19 +122,34 @@ export async function scrapeChannel(channel: string, sinceMs: number, maxPages =
     } catch (error) {
         return { channel, posts: [], error: error instanceof Error ? error.message : String(error) };
     }
-    return { channel, posts: collected.filter((p) => Date.parse(p.date) >= sinceMs) };
+    return {
+        channel,
+        posts: collected.filter((p) => {
+            const at = Date.parse(p.date);
+            return at >= sinceMs && at <= untilMs;
+        }),
+    };
 }
 
 /** Scrapes channels with bounded parallelism so ~40 channels finish well inside the function timeout. */
 export async function scrapeChannels(channels: string[], hours: number, concurrency = 6): Promise<ChannelScrapeResult[]> {
-    const sinceMs = Date.now() - hours * 3_600_000;
+    return scrapeChannelsBetween(channels, Date.now() - hours * 3_600_000, Number.POSITIVE_INFINITY, concurrency);
+}
+
+/** Scrapes channels for an explicit window [sinceMs, untilMs], used to rebuild a past day. */
+export async function scrapeChannelsBetween(
+    channels: string[],
+    sinceMs: number,
+    untilMs: number,
+    concurrency = 6,
+): Promise<ChannelScrapeResult[]> {
     const results: ChannelScrapeResult[] = new Array(channels.length);
     let next = 0;
     async function worker() {
         while (next < channels.length) {
             const index = next;
             next += 1;
-            results[index] = await scrapeChannel(channels[index], sinceMs);
+            results[index] = await scrapeChannel(channels[index], sinceMs, MAX_PAGES, untilMs);
         }
     }
     await Promise.all(Array.from({ length: Math.min(concurrency, channels.length) }, worker));

@@ -3,7 +3,7 @@ import { buildDigest, type DigestInputPost } from "./digest.js";
 import { formatAudioCaption, formatLinksMessages, formatQuotaAlert } from "./format.js";
 import { QuotaExhaustedError } from "./quota.js";
 import { resolveRecipients } from "./recipients.js";
-import { scrapeChannels } from "./scrape.js";
+import { scrapeChannelsBetween } from "./scrape.js";
 import { sendAudioFile, sendText } from "./telegram.js";
 import { speak, type SpeechResult } from "./tts.js";
 import { digestDayKey, saveDigest } from "./store.js";
@@ -23,17 +23,30 @@ export interface RunSummary {
     stored: boolean;
 }
 
+export interface DigestOptions {
+    /** End of the window (UTC ms); the window is the `hours` before it. Defaults to now. */
+    untilMs?: number;
+    /** Headline date label, e.g. "23 жовтня". Defaults to today in Kyiv. */
+    dateLabel?: string;
+    /** Window label for the prompt, e.g. "за 23 жовтня". Defaults to the model's own phrasing. */
+    windowLabel?: string;
+    /** Blob day key to store the digest under; defaults to today in Kyiv. */
+    dayKey?: string;
+}
+
 /**
  * Scrape channels -> Gemini digest of ALL posts -> Gemini TTS (only when someone is in voice mode) -> Telegram:
  * audio to the recipients in voice mode, the text with links to everyone.
+ * `options` rebuilds a past day: pass the day's window, labels and blob key (see kyivDayWindow).
  * A TTS failure is not fatal: the text digest with links is still delivered. A Gemini quota hit (429) in either
  * Gemini step is reported to every recipient: TTS right here, the digest via the caller's notifyFailure.
  */
-export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<RunSummary> {
+export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: DigestOptions = {}): Promise<RunSummary> {
     const recipients = resolveRecipients(); // fail fast, before spending scrape/Gemini time
     const modes = await getModes(recipients);
     const wantsVoice = recipients.filter((chatId) => modes.get(chatId) === "voice");
-    const scraped = await scrapeChannels(resolveChannels(), hours);
+    const untilMs = options.untilMs ?? Date.now();
+    const scraped = await scrapeChannelsBetween(resolveChannels(), untilMs - hours * 3_600_000, untilMs);
     const failed = scraped.filter((r) => r.error).map((r) => ({ channel: r.channel, error: r.error as string }));
     if (failed.length === scraped.length) {
         throw new Error(`Жоден канал не вдалося прочитати: ${failed.map((f) => `${f.channel}: ${f.error}`).join("; ")}`);
@@ -42,10 +55,13 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
     const posts: DigestInputPost[] = scraped
         .flatMap((r) => r.posts.map((p) => ({ ...p, label: r.channel })))
         .filter((p) => p.text.trim() || p.links.length > 0);
-    if (posts.length === 0) throw new Error(`За останні ${hours} год у каналах немає постів`);
+    if (posts.length === 0) {
+        throw new Error(options.dateLabel ? `За ${options.dateLabel} у каналах немає постів` : `За останні ${hours} год у каналах немає постів`);
+    }
 
-    const digest = await buildDigest(posts, hours);
-    const stored = await saveDigest(digestDayKey(), digest).then(
+    const digest = await buildDigest(posts, hours, options.windowLabel, options.dateLabel);
+    const dayKey = options.dayKey ?? digestDayKey();
+    const stored = await saveDigest(dayKey, digest).then(
         () => true,
         (error: unknown) => {
             console.error("[asist] saving digest failed:", error);
@@ -72,7 +88,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS): Promise<R
 
     const messages = formatLinksMessages(digest);
     const caption = formatAudioCaption(digest);
-    const filename = `digest-${new Date().toISOString().slice(0, 10)}.mp3`;
+    const filename = `digest-${dayKey}.mp3`;
     const deliveries: RunSummary["deliveries"] = [];
     for (const chatId of recipients) {
         const mode = modes.get(chatId) ?? DEFAULT_MODE;
