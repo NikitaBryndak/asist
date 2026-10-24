@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { normalizeChannelUsername, parseChannelPage } from "../src/scrape.js";
 import { buildPrompt, parseDigest, type DigestInputPost } from "../src/digest.js";
-import { formatLinksMessages, formatQuotaAlert } from "../src/format.js";
+import { formatLinksMessages, formatNumberPrompt, formatQuotaAlert } from "../src/format.js";
 import { chunkText, pcmToMp3, speak } from "../src/tts.js";
 import { resolveChannels, DEFAULT_CHANNELS } from "../src/channels.js";
 import { resolveRecipients } from "../src/recipients.js";
@@ -125,6 +125,30 @@ describe("digest source resolution", () => {
             "H",
         );
         expect(digest.bestOffer).toBeNull();
+    });
+});
+
+describe("number prompt footer", () => {
+    const newsItem = (importance: string, n: number) => ({ importance, title: `T${n}`, summary: "s", action: "", operators: [], links: [] });
+    const digestWith = (news: Array<ReturnType<typeof newsItem>>) => ({ headline: "h", news, useful: null, bestOffer: null, script: "" }) as never;
+
+    it("names the critical numbers first and explains the 180-character text", () => {
+        const text = formatNumberPrompt(digestWith([newsItem("critical", 1), newsItem("regular", 2), newsItem("critical", 3)]));
+        expect(text).toContain("Найважливіше: 1, 3");
+        expect(text).toContain("(1–3)");
+        expect(text).toContain("180");
+        expect(text).toContain("для поста");
+    });
+
+    it("falls back to important items when nothing is critical", () => {
+        const text = formatNumberPrompt(digestWith([newsItem("regular", 1), newsItem("important", 2)]));
+        expect(text).toContain("Найважливіше: 2");
+    });
+
+    it("still asks for numbers when every item is regular", () => {
+        const text = formatNumberPrompt(digestWith([newsItem("regular", 1), newsItem("regular", 2)]));
+        expect(text).not.toContain("Найважливіше");
+        expect(text).toContain("(1–2)");
     });
 });
 

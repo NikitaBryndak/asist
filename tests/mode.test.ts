@@ -123,8 +123,10 @@ describe("runDigest honours the mode per recipient", () => {
             ["10001", "voice"],
             ["20002", "text"],
         ]);
-        // text digest goes to both
+        // text digest goes to both, and both are told how to ask for the short post text
         expect(sendTextMock.mock.calls.map((c) => c[0])).toContain("20002");
+        const prompts = sendTextMock.mock.calls.filter((call) => call[1].includes("Напишіть номери новин"));
+        expect(prompts.map((call) => call[0]).sort()).toEqual(["10001", "20002"]);
     });
 
     it("never calls TTS when every recipient is in text mode", async () => {

@@ -1,4 +1,5 @@
 import type { DigestNewsItem, DigestOffer, DigestResult, DigestSpotlight } from "./digest.js";
+import { TELEPROMPTER_MAX } from "./voice.js";
 import type { QuotaExhaustedError } from "./quota.js";
 
 const TELEGRAM_TEXT_LIMIT = 4000;
@@ -57,6 +58,20 @@ export function formatLinksMessages(digest: DigestResult): string[] {
     }
     if (current) messages.push(current);
     return messages;
+}
+
+/**
+ * Footer after the digest: which numbers are the important ones, and how to get the short text for a post.
+ * Every mode gets it — the number reply is typed in both text and voice mode.
+ */
+export function formatNumberPrompt(digest: DigestResult, maxNumbers = 5): string {
+    const numbered = digest.news.map((item, index) => ({ item, n: index + 1 }));
+    const critical = numbered.filter((entry) => entry.item.importance === "critical").slice(0, maxNumbers);
+    const picked = critical.length > 0 ? critical : numbered.filter((entry) => entry.item.importance === "important").slice(0, maxNumbers);
+    const lines: string[] = [];
+    if (picked.length > 0) lines.push(`🔴 Найважливіше: ${picked.map((entry) => entry.n).join(", ")}`);
+    lines.push(`✍️ Напишіть номери новин (1–${digest.news.length}) — надішлю текст до ${TELEPROMPTER_MAX} символів для поста.`);
+    return lines.join("\n");
 }
 
 const BILLING_LINKS = {

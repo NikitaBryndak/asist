@@ -1,6 +1,6 @@
 import { resolveChannels } from "./channels.js";
 import { buildDigest, type DigestInputPost } from "./digest.js";
-import { formatAudioCaption, formatLinksMessages, formatQuotaAlert } from "./format.js";
+import { formatAudioCaption, formatLinksMessages, formatNumberPrompt, formatQuotaAlert } from "./format.js";
 import { QuotaExhaustedError } from "./quota.js";
 import { resolveRecipients } from "./recipients.js";
 import { scrapeChannelsBetween } from "./scrape.js";
@@ -103,8 +103,8 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
                 await sendAudioFile(chatId, speech.mp3, { filename, title: "Новини за добу", performer: "Asist", durationSec: speech.durationSec, caption });
             }
             for (const text of messages) await sendText(chatId, text);
-            if (stored && mode === "voice" && digest.news.length > 0) {
-                await sendText(chatId, `🎙 Голосом назвіть номер новини (1–${digest.news.length}), і я пришлю текст для телесуфлера.`);
+            if (stored && digest.news.length > 0) {
+                await sendText(chatId, formatNumberPrompt(digest));
             }
             deliveries.push({ chatId, mode, ok: true });
         } catch (error) {
