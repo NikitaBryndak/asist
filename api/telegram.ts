@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { resolveRecipients } from "../src/recipients.js";
-import { digestDayKey, loadDigest } from "../src/store.js";
+import { loadLatestDigest } from "../src/store.js";
 import { sendText, type TgUpdate } from "../src/telegram.js";
 import { makeTeleprompter, parseNewsNumbers } from "../src/voice.js";
 import { getMode, modeLabel, parseModeCommand, setMode, type DigestMode } from "../src/prefs.js";
@@ -42,9 +42,9 @@ async function showMode(chatId: string): Promise<void> {
     await sendText(chatId, `Зараз дайджест приходить ${modeLabel(mode)}.\nПеремикачі: /voice — аудіо і текст, /text — лише текст без аудіо.`);
 }
 
-/** Typed numbers ("1,3,6,16"): one message with the teleprompter text of each named item, in the order typed. */
+/** Typed numbers ("1 2 5 19"): one message with the teleprompter text of each named item, in the order typed. */
 async function handleText(chatId: string, text: string): Promise<void> {
-    const digest = await loadDigest(digestDayKey());
+    const digest = await loadLatestDigest();
     if (!digest || digest.news.length === 0) {
         await sendText(chatId, "Сьогоднішнього дайджесту ще немає, спершу має прийти новина за добу.");
         return;

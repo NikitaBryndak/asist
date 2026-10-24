@@ -11,7 +11,7 @@ const { setModeMock, getModeMock, sendTextMock, makeTeleprompterMock, loadDigest
 
 vi.mock("@vercel/functions", () => ({ waitUntil: (promise: Promise<unknown>) => { pending.push(promise); } }));
 vi.mock("../src/telegram.js", () => ({ sendText: sendTextMock, sendAudioFile: vi.fn(async () => undefined) }));
-vi.mock("../src/store.js", () => ({ loadDigest: loadDigestMock, digestDayKey: () => "2026-10-24" }));
+vi.mock("../src/store.js", () => ({ loadLatestDigest: loadDigestMock }));
 vi.mock("../src/voice.js", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../src/voice.js")>();
     return { ...actual, makeTeleprompter: makeTeleprompterMock };
