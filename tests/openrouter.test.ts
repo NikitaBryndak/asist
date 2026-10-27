@@ -88,7 +88,7 @@ describe("chatJson", () => {
             .mockResolvedValueOnce(errorAnswer(429, "Rate limit exceeded"))
             .mockResolvedValueOnce(new Response("upstream", { status: 502 }))
             .mockResolvedValueOnce(answer('{"ok":true}'));
-        await expect(chatJson({ user: "usr", service: "digest", retryBaseMs: 1 })).resolves.toEqual({ ok: true });
+        await expect(chatJson({ user: "usr", service: "digest", attempts: 3, retryBaseMs: 1 })).resolves.toEqual({ ok: true });
         expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 

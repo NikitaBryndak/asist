@@ -9,8 +9,9 @@ import { OpenRouterHttpError, inspectOpenRouterFailure, retryDelayMs, toQuotaErr
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_MODEL = "deepseek/deepseek-v4-flash-0731";
-const DEFAULT_ATTEMPTS = 3;
-const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_ATTEMPTS = 2;
+/** Two attempts × 120 s + 2 s backoff = 242 s, inside the 300 s digest maxDuration (vercel.json); a third attempt would not fit. */
+const DEFAULT_TIMEOUT_MS = 120_000;
 /** The digest JSON is a few thousand tokens; without a cap providers may reserve the model maximum (131k) and stall. */
 const DEFAULT_MAX_TOKENS = 8192;
 const DEFAULT_RETRY_BASE_MS = 2_000;
