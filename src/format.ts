@@ -75,11 +75,11 @@ export function formatNumberPrompt(digest: DigestResult, maxNumbers = 5): string
 }
 
 const BILLING_LINKS = {
-    gemini: { title: "Ліміт Google Gemini вичерпано", url: "https://ai.google.dev/gemini-api/docs/billing", label: "Gemini API billing" },
     openrouter: { title: "Ліміт OpenRouter вичерпано", url: "https://openrouter.ai/credits", label: "OpenRouter credits" },
+    googlecloud: { title: "Ліміт Google Cloud Text-to-Speech", url: "https://cloud.google.com/text-to-speech/pricing", label: "Google Cloud TTS billing and quotas" },
 } as const;
 
-/** Notice for every recipient: the provider refused for a quota/billing reason, so money has to be added. */
+/** Notice for every recipient: the provider refused a request because of quota or billing configuration. */
 export function formatQuotaAlert(error: QuotaExhaustedError): string {
     const billing = BILLING_LINKS[error.provider];
     const consequence = {
@@ -94,7 +94,7 @@ export function formatQuotaAlert(error: QuotaExhaustedError): string {
         `⚠️ <b>${billing.title}</b>`,
         consequence,
         `${reason} Модель: <code>${escapeHtml(error.model)}</code>.`,
-        `Щоб дайджест працював далі, потрібно поповнити баланс: <a href="${billing.url}">${billing.label}</a>.`,
+        `${error.provider === "googlecloud" ? "Перевірте квоту й платіжний акаунт" : "Щоб дайджест працював далі, потрібно поповнити баланс"}: <a href="${billing.url}">${billing.label}</a>.`,
     ];
     if (error.detail) lines.push(`<i>${escapeHtml(error.detail)}</i>`);
     return lines.join("\n").slice(0, TELEGRAM_TEXT_LIMIT);

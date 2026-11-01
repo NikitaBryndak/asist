@@ -1,11 +1,10 @@
 /**
- * Detection of "quota used up / billing needed" failures for both providers: Gemini (text-to-speech)
- * and OpenRouter (digest, teleprompter). Classified here so the pipeline can tell the recipients to
- * pay instead of failing with an anonymous error.
+ * Detect quota and billing failures from the text and speech providers so the pipeline can
+ * distinguish exhausted service limits from ordinary request errors.
  */
 
 export type QuotaService = "digest" | "tts" | "reply";
-export type LlmProvider = "gemini" | "openrouter";
+export type LlmProvider = "openrouter" | "googlecloud";
 
 /** Longest we wait for a per-minute limit to clear between attempts. */
 const MAX_QUOTA_WAIT_MS = 30_000;
@@ -18,7 +17,7 @@ export class QuotaExhaustedError extends Error {
         readonly detail: string,
         /** True when waiting will not help (daily cap, depleted credits, or the model has no free quota at all). */
         readonly daily: boolean,
-        readonly provider: LlmProvider = "gemini",
+        readonly provider: LlmProvider,
     ) {
         super(`${provider} quota exhausted (${service}, ${model}): ${detail}`);
         this.name = "QuotaExhaustedError";
@@ -36,15 +35,14 @@ export class OpenRouterHttpError extends Error {
     }
 }
 
-/** Non-2xx answer from the Gemini REST API. */
-export class GeminiHttpError extends Error {
+/** Non-2xx answer from the Google Cloud Text-to-Speech REST API. */
+export class GoogleCloudTtsHttpError extends Error {
     constructor(
         readonly status: number,
         readonly body: string,
-        label: string,
     ) {
-        super(`${label} HTTP ${status}: ${body.slice(0, 200)}`);
-        this.name = "GeminiHttpError";
+        super(`Google Cloud TTS HTTP ${status}: ${body.slice(0, 200)}`);
+        this.name = "GoogleCloudTtsHttpError";
     }
 }
 
@@ -70,7 +68,7 @@ function messageOf(body: string): string {
     return body;
 }
 
-/** Reads status/body from either a GeminiHttpError or an SDK GoogleGenerativeAIFetchError. */
+/** Reads quota/status details from a Google API HTTP error. */
 export function inspectFailure(error: unknown): FailureInfo {
     const e = error as { status?: unknown; body?: unknown; errorDetails?: unknown; message?: unknown } | null;
     const status = typeof e?.status === "number" ? e.status : undefined;
@@ -81,7 +79,7 @@ export function inspectFailure(error: unknown): FailureInfo {
     else raw = message;
 
     const quota = status === 429 || /RESOURCE_EXHAUSTED/.test(raw);
-    const daily = quota && (/PerDay/i.test(raw) || /limit:\s*0\b/.test(raw) || /"limit"\s*:\s*"?0\b/.test(raw));
+    const daily = quota && (/PerDay|daily|per[- ]day/i.test(raw) || /limit:\s*0\b/.test(raw) || /"limit"\s*:\s*"?0\b/.test(raw));
     const delay = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(raw) ?? /retry in (\d+(?:\.\d+)?)s/i.exec(raw);
     const shown = typeof e?.body === "string" ? messageOf(e.body) : (/\]\s+(.*)$/s.exec(message)?.[1] ?? message);
     return {
@@ -121,8 +119,8 @@ export function toQuotaError(
     service: QuotaService,
     model: string,
     error: unknown,
-    info: FailureInfo = inspectFailure(error),
-    provider: LlmProvider = "gemini",
+    info: FailureInfo,
+    provider: LlmProvider,
 ): Error {
     if (info.quota) return new QuotaExhaustedError(service, model, info.detail, info.daily, provider);
     return error instanceof Error ? error : new Error(String(error));

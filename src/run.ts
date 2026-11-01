@@ -37,14 +37,14 @@ export interface DigestOptions {
 }
 
 /**
- * Scrape channels -> Gemini digest of ALL posts -> Gemini TTS (only when someone is in voice mode) -> Telegram:
+ * Scrape channels -> OpenRouter digest -> Google Cloud WaveNet TTS (only when someone is in voice mode) -> Telegram:
  * audio to the recipients in voice mode, the text with links to everyone.
  * `options` rebuilds a past day: pass the day's window, labels and blob key (see kyivDayWindow).
- * A TTS failure is not fatal: the text digest with links is still delivered. A Gemini quota hit (429) in either
- * Gemini step is reported to every recipient: TTS right here, the digest via the caller's notifyFailure.
+ * A TTS failure is not fatal: the text digest with links is still delivered. A Cloud TTS quota hit
+ * is reported to every recipient; digest quota failures are reported by the caller's notifyFailure.
  */
 export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: DigestOptions = {}): Promise<RunSummary> {
-    const recipients = resolveRecipients(); // fail fast, before spending scrape/Gemini time
+    const recipients = resolveRecipients(); // fail fast before scraping or generating the digest
     const modes = await getModes(recipients);
     const wantsVoice = recipients.filter((chatId) => modes.get(chatId) === "voice");
     const untilMs = options.untilMs ?? Date.now();
@@ -79,7 +79,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
     let quotaAlert: QuotaExhaustedError | null = null;
     let audio: RunSummary["audio"] = { ok: false, error: "немає тексту для озвучення" };
     if (digest.script && wantsVoice.length === 0) {
-        // Text-only day: nobody wants audio, so TTS is never requested (no Gemini TTS tokens spent).
+        // Text-only day: nobody wants audio, so no Cloud TTS requests or cost.
         audio = { ok: false, skipped: "усі отримувачі в текстовому режимі" };
     } else if (digest.script) {
         try {

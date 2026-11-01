@@ -2,7 +2,7 @@ import { OpenRouterHttpError, inspectOpenRouterFailure, retryDelayMs, toQuotaErr
 
 /**
  * OpenRouter chat completions (OpenAI-compatible) — the text engine for the digest and the teleprompter replies.
- * Audio stays on Gemini (`tts.ts`): OpenRouter has no speech-synthesis endpoint.
+ * Audio uses Google Cloud Text-to-Speech via `tts.ts`; OpenRouter has no speech-synthesis endpoint.
  * The key comes from OPENROUTER_API_KEY; OPENROUTER_MODEL overrides the default model and
  * OPENROUTER_PROVIDER_SORT picks how OpenRouter ranks the hosts serving that model (price/throughput/latency).
  */

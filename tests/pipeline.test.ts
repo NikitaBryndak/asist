@@ -2,14 +2,20 @@ import { describe, it, expect, vi } from "vitest";
 import { normalizeChannelUsername, parseChannelPage } from "../src/scrape.js";
 import { buildPrompt, parseDigest, type DigestInputPost } from "../src/digest.js";
 import { formatLinksMessages, formatNumberPrompt, formatQuotaAlert } from "../src/format.js";
-import { chunkText, pcmToMp3, speak } from "../src/tts.js";
+import { chunkText, extractLinear16Pcm, pcmToMp3, speak } from "../src/tts.js";
 import { resolveChannels, DEFAULT_CHANNELS } from "../src/channels.js";
 import { resolveRecipients } from "../src/recipients.js";
-import { GeminiHttpError, QuotaExhaustedError, inspectFailure, retryDelayMs } from "../src/quota.js";
+import { GoogleCloudTtsHttpError, QuotaExhaustedError, inspectFailure, retryDelayMs } from "../src/quota.js";
 import { notifyFailure } from "../src/run.js";
 import { sendText as realSendText } from "../src/telegram.js";
 
 vi.mock("../src/telegram.js", () => ({ sendText: vi.fn(async () => undefined), sendAudioFile: vi.fn(async () => undefined) }));
+vi.mock("@vercel/oidc", () => ({ getVercelOidcToken: async () => "test-vercel-oidc-token" }));
+vi.mock("google-auth-library", () => ({
+    ExternalAccountClient: {
+        fromJSON: () => ({ getAccessToken: async () => ({ token: "test-google-access-token" }) }),
+    },
+}));
 const sendText = vi.mocked(realSendText);
 
 const post = (id: string, label: string, links: string[] = []): DigestInputPost => ({
@@ -179,21 +185,88 @@ describe("Telegram formatting", () => {
 });
 
 describe("text-to-speech helpers", () => {
-    it("chunks at sentence boundaries without losing text", () => {
-        const text = "Перше речення. Друге речення! Третє речення? " + "Довге ".repeat(50) + "кінець.";
+    const makeWav = (sampleCount: number) => {
+        const fmt = Buffer.alloc(16);
+        fmt.writeUInt16LE(1, 0); // PCM
+        fmt.writeUInt16LE(1, 2); // mono
+        fmt.writeUInt32LE(24_000, 4);
+        fmt.writeUInt32LE(48_000, 8);
+        fmt.writeUInt16LE(2, 12);
+        fmt.writeUInt16LE(16, 14);
+        const pcm = Buffer.alloc(sampleCount * 2);
+        for (let i = 0; i < sampleCount; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 20) * 8000), i * 2);
+        const fmtChunk = Buffer.alloc(8 + fmt.length);
+        fmtChunk.write("fmt ", 0, 4, "ascii");
+        fmtChunk.writeUInt32LE(fmt.length, 4);
+        fmt.copy(fmtChunk, 8);
+        const dataChunk = Buffer.alloc(8);
+        dataChunk.write("data", 0, 4, "ascii");
+        dataChunk.writeUInt32LE(pcm.length, 4);
+        const header = Buffer.alloc(12);
+        header.write("RIFF", 0, 4, "ascii");
+        header.writeUInt32LE(4 + fmtChunk.length + dataChunk.length + pcm.length, 4);
+        header.write("WAVE", 8, 4, "ascii");
+        return Buffer.concat([header, fmtChunk, dataChunk, pcm]);
+    };
+
+    it("chunks at sentence/word boundaries under the UTF-8 byte limit without losing text", () => {
+        const text = "Перше речення. Друге речення! Третє речення? " + "Довге ".repeat(600) + "кінець.";
         const chunks = chunkText(text, 120);
         expect(chunks.length).toBeGreaterThan(1);
-        expect(chunks[0].endsWith(".") || chunks[0].endsWith("!") || chunks[0].endsWith("?")).toBe(true);
+        expect(chunks.every((chunk) => Buffer.byteLength(chunk, "utf8") <= 120)).toBe(true);
         expect(chunks.join(" ").replace(/\s+/g, " ")).toBe(text.replace(/\s+/g, " ").trim());
+        expect(/[.!?…]$/.test(chunkText("Перше речення. Друге речення!", 100)[0])).toBe(true);
+    });
+
+    it("extracts only 24 kHz mono PCM from Google's LINEAR16 WAV", () => {
+        const wav = makeWav(24_000);
+        const pcm = extractLinear16Pcm(wav);
+        expect(pcm.length).toBe(48_000);
+        expect(pcm.readInt16LE(100)).toBe(wav.readInt16LE(wav.indexOf("data") + 8 + 100));
+        expect(() => extractLinear16Pcm(Buffer.from("bad"))).toThrow(/invalid WAV/);
+    });
+
+    it("uses Ukrainian WaveNet and encodes returned PCM into a complete MP3", async () => {
+        process.env.GCP_PROJECT_ID = "test-project";
+        process.env.GCP_PROJECT_NUMBER = "123456789";
+        process.env.GCP_SERVICE_ACCOUNT_EMAIL = "tts@test-project.iam.gserviceaccount.com";
+        process.env.GCP_WORKLOAD_IDENTITY_POOL_ID = "vercel";
+        process.env.GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID = "vercel";
+        const requestBodies: Array<Record<string, unknown>> = [];
+        const wav = makeWav(24_000);
+        const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+            requestBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            return new Response(JSON.stringify({ audioContent: wav.toString("base64") }), { status: 200 });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        try {
+            const result = await speak("Тестовий український дайджест.");
+            expect(result.durationSec).toBe(1);
+            expect(result.mp3.length).toBeGreaterThan(1_000);
+            expect(result.mp3[0]).toBe(0xff);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(String(fetchMock.mock.calls[0][0])).toBe("https://texttospeech.googleapis.com/v1/text:synthesize");
+            expect(requestBodies[0]).toMatchObject({
+                input: { text: "Тестовий український дайджест." },
+                voice: { languageCode: "uk-UA", name: "uk-UA-Wavenet-B" },
+                audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 24_000 },
+            });
+            expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({
+                Authorization: "Bearer test-google-access-token",
+                "x-goog-user-project": "test-project",
+            });
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     it("encodes PCM to MP3 even from an odd-offset Buffer", () => {
-        const samples = 24_000; // 1 s
+        const samples = 24_000;
         const pcm = Buffer.alloc(samples * 2 + 1);
         for (let i = 0; i < samples; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 20) * 8000), i * 2 + 1);
         const mp3 = pcmToMp3(pcm.subarray(1));
         expect(mp3.length).toBeGreaterThan(1000);
-        expect(mp3[0]).toBe(0xff); // MPEG frame sync
+        expect(mp3[0]).toBe(0xff);
     });
 });
 
@@ -227,57 +300,58 @@ describe("all-news digest parsing", () => {
     });
 });
 
-describe("Gemini quota detection", () => {
-    // Shapes: the SDK's GoogleGenerativeAIFetchError (status + errorDetails) and our GeminiHttpError (status + raw body).
-    const sdkError = (status: number, message: string, errorDetails?: unknown) => Object.assign(new Error(`Error fetching from https://x/y: [${status}] ${message}`), { status, errorDetails });
+describe("Google Cloud TTS quota detection", () => {
+    const httpError = (status: number, message: string, details: unknown[] = []) =>
+        new GoogleCloudTtsHttpError(status, JSON.stringify({ error: { code: status, message, status: status === 429 ? "RESOURCE_EXHAUSTED" : "UNAVAILABLE", details } }));
 
     it("treats a daily-cap 429 as hard (no point waiting)", () => {
-        const info = inspectFailure(
-            sdkError(429, "You exceeded your current quota", [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }]),
-        );
+        const info = inspectFailure(httpError(429, "You exceeded your current quota", [{ quotaId: "RequestsPerDay-FreeTier" }]));
         expect(info).toMatchObject({ quota: true, daily: true, detail: "You exceeded your current quota" });
     });
 
-    it("treats a model without free quota (limit: 0) as hard", () => {
-        const body = JSON.stringify({ error: { code: 429, message: "Quota exceeded for metric X, limit: 0", status: "RESOURCE_EXHAUSTED" } });
-        expect(inspectFailure(new GeminiHttpError(429, body, "Gemini TTS"))).toMatchObject({ quota: true, daily: true });
+    it("treats exhausted quota with limit zero as hard", () => {
+        const info = inspectFailure(httpError(429, "Quota exceeded for metric X, limit: 0"));
+        expect(info).toMatchObject({ quota: true, daily: true });
     });
 
-    it("treats a per-minute 429 as retryable and honours Google's retry hint, capped", () => {
-        const info = inspectFailure(sdkError(429, "Resource exhausted", [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "12s" }]));
+    it("honours Google's per-minute retry hint and caps waits", () => {
+        const info = inspectFailure(httpError(429, "Resource exhausted", [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "12s" }]));
         expect(info).toMatchObject({ quota: true, daily: false, retryAfterMs: 12_000 });
         expect(retryDelayMs(info, 2_000)).toBe(12_000);
         expect(retryDelayMs({ ...info, retryAfterMs: 600_000 }, 2_000)).toBe(30_000);
     });
 
     it("does not mistake other failures for quota", () => {
-        expect(inspectFailure(sdkError(503, "overloaded")).quota).toBe(false);
+        expect(inspectFailure(httpError(503, "overloaded")).quota).toBe(false);
         expect(inspectFailure(new Error("fetch failed")).quota).toBe(false);
     });
 
-    it("speak() stops at once with QuotaExhaustedError on a hard 429 instead of retrying", async () => {
-        process.env.GEMINI_API_KEY = "test-key";
+    it("speak() stops at once on a hard Google Cloud TTS quota error", async () => {
         const body = JSON.stringify({ error: { code: 429, message: "daily limit", status: "RESOURCE_EXHAUSTED", details: [{ quotaId: "RequestsPerDay-FreeTier" }] } });
         const fetchMock = vi.fn(async () => new Response(body, { status: 429 }));
         vi.stubGlobal("fetch", fetchMock);
         try {
-            await expect(speak("Одне коротке речення.")).rejects.toMatchObject({ name: "QuotaExhaustedError", service: "tts", daily: true });
+            await expect(speak("Одне коротке речення.")).rejects.toMatchObject({
+                name: "QuotaExhaustedError",
+                service: "tts",
+                provider: "googlecloud",
+                daily: true,
+            });
             expect(fetchMock).toHaveBeenCalledTimes(1);
         } finally {
             vi.unstubAllGlobals();
         }
     });
 });
-
 describe("quota alert delivery", () => {
-    const quota = new QuotaExhaustedError("tts", "gemini-2.5-pro-preview-tts", "limit <0>", true);
+    const quota = new QuotaExhaustedError("tts", "uk-UA-Wavenet-B", "limit <0>", true, "googlecloud");
 
     it("renders an escaped notice with the billing link and what is missing", () => {
         const text = formatQuotaAlert(quota);
-        expect(text).toContain("https://ai.google.dev/gemini-api/docs/billing");
+        expect(text).toContain("https://cloud.google.com/text-to-speech/pricing");
         expect(text).toContain("без аудіо");
         expect(text).toContain("limit &lt;0&gt;");
-        expect(formatQuotaAlert(new QuotaExhaustedError("digest", "m", "", false))).toContain("не створено");
+        expect(formatQuotaAlert(new QuotaExhaustedError("digest", "m", "", false, "openrouter"))).toContain("не створено");
     });
 
     it("sends the quota notice to every recipient, even when one of them is unreachable", async () => {

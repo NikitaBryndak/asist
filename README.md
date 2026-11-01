@@ -1,10 +1,10 @@
 # asist
 
-Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian audio digest plus a text list with links to a list of Telegram chats.
+Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian audio digest using Google Cloud WaveNet plus a text list with links to a list of Telegram chats.
 
 ```
 cron-job.org --(daily, Bearer secret)--> Vercel /api/digest
-  -> scrape t.me/s/<channel> -> OpenRouter digest -> Gemini TTS (MP3, voice mode only) -> your bot -> your chat
+  -> scrape t.me/s/<channel> -> OpenRouter digest -> Google Cloud TTS WaveNet (MP3, voice mode only) -> your bot -> your chat
 ```
 
 No database. Hosting is Vercel only; scheduling is cron-job.org.
@@ -16,19 +16,20 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | `OPENROUTER_API_KEY` | OpenRouter key — the digest and the teleprompter replies (text). Paste it in Vercel → Settings → Environment Variables |
 | `OPENROUTER_MODEL` | Optional; default `deepseek/deepseek-v4-flash-0731` (e.g. `google/gemini-2.5-flash` for the old behaviour) |
 | `OPENROUTER_PROVIDER_SORT` | Optional; `price` (default — cheapest host that supports JSON mode), `throughput` or `latency` |
-| `GEMINI_API_KEY` | Google AI key — audio only (Gemini TTS). Not needed while everyone is in `text` mode |
+| `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID` | Google Cloud Text-to-Speech access via Vercel OIDC; needed only for voice mode |
 | `TELEGRAM_BOT_TOKEN` | Your own bot from @BotFather |
 | `TELEGRAM_CHAT_IDS` | Comma separated chat ids of everyone who receives the digest; the first is the owner and also gets failure notices (`TELEGRAM_CHAT_ID` with one id still works) |
 | `CRON_SECRET` | Shared secret; cron-job.org sends `Authorization: Bearer <CRON_SECRET>` |
 | `DIGEST_CHANNELS` | Optional comma list, overrides `src/channels.ts` |
-| `ASIST_TTS_MODEL`, `ASIST_TTS_VOICE` | Optional; default `gemini-2.5-pro-preview-tts` / `Charon` (male) |
 | `DIGEST_MODE` | Optional; `voice` (default: audio + text) or `text` (text only). Default for people who have not switched it in the chat with `/voice` / `/text` |
 
 ## Setup
 1. Create a bot with @BotFather. Every recipient opens it and sends `/start` (Telegram bots cannot message people first).
 2. Locally: put `TELEGRAM_BOT_TOKEN` in `.env.local`, run `npm run chat-id`, copy the printed `TELEGRAM_CHAT_IDS` line. To add a person later: they send `/start`, you rerun it (updates stay ~24 h) and append their id.
-3. In Vercel set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (`vercel env add` or dashboard), then redeploy. Add `GEMINI_API_KEY` only if someone wants audio.
+3. In Vercel set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (`vercel env add` or dashboard), then redeploy. For voice mode, configure Google Cloud Workload Identity Federation and the `GCP_*` variables above; no long-lived service-account key is needed.
 4. On cron-job.org create a job: `POST https://<your-domain>/api/digest`, header `Authorization: Bearer <CRON_SECRET>`, daily at the time you want. The endpoint answers `202` immediately and finishes in the background (1-3 min); failures are sent to your chat.
+
+Google Cloud setup for speech: enable `texttospeech.googleapis.com`; create a Workload Identity Federation pool/provider for Vercel with issuer `https://oidc.vercel.com/nikita-bryndaks-projects`, audience `https://vercel.com/nikita-bryndaks-projects`, and a provider condition restricted to `owner:nikita-bryndaks-projects:project:asist:environment:production`. Grant the dedicated service account `roles/serviceusage.serviceUsageConsumer`, and grant that Vercel principal `roles/iam.workloadIdentityUser` on the service account. Set the five `GCP_*` variables above in Vercel. [Vercel–GCP OIDC setup](https://vercel.com/docs/oidc/gcp).
 
 ## Endpoint
 `POST|GET /api/digest[?hours=24][&sync=1][&day=YYYY-MM-DD]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
@@ -37,10 +38,10 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 ## Voice or text: the mode toggle
 Each recipient chooses what the daily run sends them, by messaging the bot:
 - `/voice` — the audio digest plus the text list with links (default).
-- `/text` — only the text list with links; **no audio is requested from Gemini TTS for that person**.
+- `/text` — only the text list with links; **no Google Cloud TTS request is made**.
 - `/mode` (also `/start`) — shows the current mode and the two switches.
 
-The choice is stored per chat as `prefs/<chatId>.json` in the private Blob store, so it survives deployments; the digest overrides nothing at runtime except which chats get the audio. If the store cannot be read, the run falls back to `DIGEST_MODE` and still delivers. When **every** recipient is in `text` mode, `speak()` is never called — the run spends nothing on TTS and reports `audio.skipped` in the summary.
+The choice is stored per chat as `prefs/<chatId>.json` in the private Blob store, so it survives deployments; the digest overrides nothing at runtime except which chats get the audio. If the store cannot be read, the run falls back to `DIGEST_MODE` and still delivers. When **every** recipient is in `text` mode, `speak()` is never called — no TTS requests are sent and `audio.skipped` is reported in the summary.
 
 ## Replies: typed news numbers
 After each digest — in every mode — the bot closes with `🔴 Найважливіше: 1, 3` (the critical, else important, item numbers) and asks for news numbers so it can send a short text for a post. The director types them (`1`, `1 2 5 19`, `1,3,6`); the bot answers with the teleprompter text (at most 180 characters) about each named item. Voice notes are not processed — the bot replies asking for typed numbers instead.
@@ -58,6 +59,6 @@ npx tsx scripts/compare-models.ts 2026-10-23 deepseek/deepseek-v4-flash-0731 goo
 ## Limits
 - Only public channels with web preview. Instagram and private chats are not readable.
 - Photos/videos in posts are not analysed, only text.
-- Text generation goes through OpenRouter (one key, `OPENROUTER_API_KEY`); only speech synthesis still uses Google (`gemini-2.5-pro-preview-tts`, a preview model — set `ASIST_TTS_MODEL` if it changes).
-- If Gemini answers 429 / RESOURCE_EXHAUSTED (free quota used up, or the model has no free quota), every recipient gets a Telegram notice with the billing link. A daily-cap or `limit: 0` answer is reported at once; a per-minute limit is retried (waiting Google's `retryDelay`, max 30 s) first. Quota hit in TTS: the text digest is still delivered, then the notice. Quota hit in the digest step: no digest, notice only.
+- Text generation goes through OpenRouter (one key, `OPENROUTER_API_KEY`); speech uses Google Cloud Text-to-Speech with the Ukrainian `uk-UA-Wavenet-B` voice.
+- Google Cloud bills WaveNet by character; the pricing page lists 4 million free characters per month, then $4 per million. A quota hit in TTS leaves the text digest delivered and sends a quota notice; a quota hit in the digest step sends the notice without a digest.
 - The spoken script is not capped: it reads every news item, so audio length follows the day's volume (roughly 5-15 min). `maxDuration` is 300 s, so a very long script could time out.

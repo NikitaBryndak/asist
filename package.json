@@ -17,7 +17,9 @@
     "@breezystack/lamejs": "^1.2.7",
     "@vercel/blob": "^2.8.2",
     "@vercel/functions": "^3.1.0",
-    "cheerio": "^1.2.0"
+    "@vercel/oidc": "^4.0.5",
+    "cheerio": "^1.2.0",
+    "google-auth-library": "^11.3.2"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
