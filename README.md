@@ -1,10 +1,10 @@
 # asist
 
-Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian audio digest using Google Cloud WaveNet plus a text list with links to a list of Telegram chats.
+Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian audio digest using Google Cloud Chirp 3 HD plus a text list with links to a list of Telegram chats.
 
 ```
 cron-job.org --(daily, Bearer secret)--> Vercel /api/digest
-  -> scrape t.me/s/<channel> -> OpenRouter digest -> Google Cloud TTS WaveNet (MP3, voice mode only) -> your bot -> your chat
+  -> scrape t.me/s/<channel> -> OpenRouter digest -> Google Cloud Chirp 3 HD (male, MP3, voice mode only) -> your bot -> your chat
 ```
 
 No database. Hosting is Vercel only; scheduling is cron-job.org.
@@ -59,6 +59,6 @@ npx tsx scripts/compare-models.ts 2026-10-23 deepseek/deepseek-v4-flash-0731 goo
 ## Limits
 - Only public channels with web preview. Instagram and private chats are not readable.
 - Photos/videos in posts are not analysed, only text.
-- Text generation goes through OpenRouter (one key, `OPENROUTER_API_KEY`); speech uses Google Cloud Text-to-Speech with the Ukrainian `uk-UA-Wavenet-B` voice.
-- Google Cloud bills WaveNet by character; the pricing page lists 4 million free characters per month, then $4 per million. A quota hit in TTS leaves the text digest delivered and sends a quota notice; a quota hit in the digest step sends the notice without a digest.
+- Text generation goes through OpenRouter (one key, `OPENROUTER_API_KEY`); speech uses Google Cloud Text-to-Speech voice `uk-UA-Chirp3-HD-Achird` (male).
+- Google Cloud currently lists Chirp 3 HD at $30 per million characters, with no free allowance. A 12,049-character digest costs about $0.36 (about $10.84 for 30 digests); quota failures leave the text digest delivered and send a notice.
 - The spoken script is not capped: it reads every news item, so audio length follows the day's volume (roughly 5-15 min). `maxDuration` is 300 s, so a very long script could time out.

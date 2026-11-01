@@ -3,8 +3,8 @@ import { ExternalAccountClient, type BaseExternalAccountClient } from "google-au
 import { Mp3Encoder } from "@breezystack/lamejs";
 import { GoogleCloudTtsHttpError, inspectFailure, retryDelayMs, toQuotaError } from "./quota.js";
 
-/** Google Cloud Ukrainian WaveNet → LINEAR16 WAV → MP3. */
-const TTS_MODEL = "uk-UA-Wavenet-B";
+/** Google Cloud Ukrainian Chirp 3 HD → LINEAR16 WAV → MP3. */
+const TTS_VOICE = "uk-UA-Chirp3-HD-Achird";
 const SAMPLE_RATE = 24_000;
 const MP3_KBPS = 64;
 const MAX_CHUNK_BYTES = 4_000; // Cloud TTS request limit is 5,000 bytes.
@@ -137,7 +137,7 @@ async function synthesizeChunk(text: string): Promise<Buffer> {
                 },
                 body: JSON.stringify({
                     input: { text },
-                    voice: { languageCode: "uk-UA", name: TTS_MODEL },
+                    voice: { languageCode: "uk-UA", name: TTS_VOICE },
                     audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: SAMPLE_RATE },
                 }),
                 signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
@@ -150,7 +150,7 @@ async function synthesizeChunk(text: string): Promise<Buffer> {
             lastError = error;
             const info = inspectFailure(error);
             if (info.quota && (info.daily || attempt === ATTEMPTS || (error instanceof GoogleCloudTtsHttpError && error.status < 500 && error.status !== 429))) {
-                throw toQuotaError("tts", TTS_MODEL, error, info, "googlecloud");
+                throw toQuotaError("tts", TTS_VOICE, error, info, "googlecloud");
             }
             if (error instanceof GoogleCloudTtsHttpError && error.status < 500 && error.status !== 429) throw error;
             if (attempt < ATTEMPTS) {
@@ -179,7 +179,7 @@ export function pcmToMp3(pcm: Buffer): Buffer {
     return Buffer.concat(parts);
 }
 
-/** Speaks the text with Ukrainian WaveNet; chunks run with bounded parallelism and concatenate in order. */
+/** Speaks the text with the male Ukrainian Chirp 3 HD voice; chunks are concatenated in order. */
 export async function speak(text: string): Promise<SpeechResult> {
     const chunks = chunkText(text);
     if (chunks.length === 0) throw new Error("Nothing to speak");
