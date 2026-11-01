@@ -41,7 +41,7 @@ export interface DigestResult {
     news: DigestNewsItem[];
     useful: DigestSpotlight | null;
     bestOffer: DigestOffer | null;
-    /** Plain text for text-to-speech (no URLs/markup): headline, announcement, useful item, closing. */
+    /** Plain-text speech script; URL removal happens at the TTS boundary, not in the text digest. */
     script: string;
 }
 
@@ -209,7 +209,7 @@ export function parseDigest(raw: RawDigest, byId: Map<string, DigestInputPost>, 
         ...(news.length === 0 ? ["Новин за добу немає."] : []),
         ...news.map((item) => [item.title, item.summary, item.action].filter(Boolean).map(sentence).join(" ")),
         useful && `Корисна інформація. ${sentence(useful.title)} ${sentence(useful.summary)}`,
-        bestOffer && `Найкраща пропозиція дня. ${sentence(bestOffer.text.replace(/https?:\/\/\S+/g, ""))}`,
+        bestOffer && `Найкраща пропозиція дня. ${sentence(bestOffer.text)}`,
         closing,
     ]
         .filter(Boolean)

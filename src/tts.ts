@@ -3,8 +3,9 @@ import { ExternalAccountClient, type BaseExternalAccountClient } from "google-au
 import { Mp3Encoder } from "@breezystack/lamejs";
 import { GoogleCloudTtsHttpError, inspectFailure, retryDelayMs, toQuotaError } from "./quota.js";
 
-/** Google Cloud Ukrainian Chirp 3 HD → LINEAR16 WAV → MP3. */
-const TTS_VOICE = "uk-UA-Chirp3-HD-Achird";
+/** Google Cloud Ukrainian WaveNet (female) → LINEAR16 WAV → MP3. */
+const TTS_VOICE = "uk-UA-Wavenet-B";
+const URL_PATTERN = /(?:\b(?:https?|ftp):\/\/|(?<![\p{L}\p{N}])www\.)[^\s<>"']+|(?<![\p{L}\p{N}_@.-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}][\p{L}\p{N}-]{1,}(?::\d+)?(?:[/?#][^\s<>"']*)?/giu;
 const SAMPLE_RATE = 24_000;
 const MP3_KBPS = 64;
 const MAX_CHUNK_BYTES = 4_000; // Cloud TTS request limit is 5,000 bytes.
@@ -17,6 +18,15 @@ const utf8 = new TextEncoder();
 export interface SpeechResult {
     mp3: Buffer;
     durationSec: number;
+}
+
+/** Removes web URLs from audio input while retaining punctuation and email addresses. */
+function stripUrls(text: string): string {
+    return text
+        .replace(URL_PATTERN, (url) => url.match(/[.,!?;:)\]}，。！？；：…»”’]+$/u)?.[0] ?? "")
+        .replace(/\s+([,.;:!?，。！？；：])/gu, "$1")
+        .replace(/\s{2,}/gu, " ")
+        .trim();
 }
 
 function splitLongSentence(sentence: string, maxBytes: number): string[] {
@@ -179,9 +189,9 @@ export function pcmToMp3(pcm: Buffer): Buffer {
     return Buffer.concat(parts);
 }
 
-/** Speaks the text with the male Ukrainian Chirp 3 HD voice; chunks are concatenated in order. */
+/** Speaks URL-free text with the female Ukrainian WaveNet voice; chunks are concatenated in order. */
 export async function speak(text: string): Promise<SpeechResult> {
-    const chunks = chunkText(text);
+    const chunks = chunkText(stripUrls(text));
     if (chunks.length === 0) throw new Error("Nothing to speak");
     getAuthClient(); // Fail before retries if required deployment configuration is missing.
 

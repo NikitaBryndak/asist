@@ -95,6 +95,14 @@ describe("digest source resolution", () => {
         ]);
     });
 
+    it("retains source URLs in the speech script and text digest until the TTS boundary", () => {
+        const offer = { ...post("b_channel/2", "Beta"), text: "Пропозиція https://example.com/deal." };
+        const digest = parseDigest({ closing: "C", bestOffer: { sources: ["m1"] }, news: [] }, new Map([["m1", offer]]), "H");
+        expect(digest.script).toContain("https://example.com/deal");
+        expect(formatLinksMessages(digest).join(" ")).toContain("href=\"https://t.me/b_channel/2\"");
+    });
+
+
     it("speaks every news item with its action, then the useful item and closing", () => {
         const digest = parseDigest(
             {
@@ -226,7 +234,7 @@ describe("text-to-speech helpers", () => {
         expect(() => extractLinear16Pcm(Buffer.from("bad"))).toThrow(/invalid WAV/);
     });
 
-    it("uses the male Ukrainian Chirp voice and encodes returned PCM into a complete MP3", async () => {
+    it("uses female Ukrainian WaveNet and strips URLs only from text sent for audio", async () => {
         process.env.GCP_PROJECT_ID = "test-project";
         process.env.GCP_PROJECT_NUMBER = "123456789";
         process.env.GCP_SERVICE_ACCOUNT_EMAIL = "tts@test-project.iam.gserviceaccount.com";
@@ -240,15 +248,15 @@ describe("text-to-speech helpers", () => {
         });
         vi.stubGlobal("fetch", fetchMock);
         try {
-            const result = await speak("Тестовий український дайджест.");
+            const result = await speak("Перейдіть https://example.com/tour?x=1 щоб прочитати деталі; відкрийте t.me/operator/22 для новин; ще посилання www.travel.ua/deal. Email mail@example.com.");
             expect(result.durationSec).toBe(1);
             expect(result.mp3.length).toBeGreaterThan(1_000);
             expect(result.mp3[0]).toBe(0xff);
             expect(fetchMock).toHaveBeenCalledTimes(1);
             expect(String(fetchMock.mock.calls[0][0])).toBe("https://texttospeech.googleapis.com/v1/text:synthesize");
             expect(requestBodies[0]).toMatchObject({
-                input: { text: "Тестовий український дайджест." },
-                voice: { languageCode: "uk-UA", name: "uk-UA-Chirp3-HD-Achird" },
+                input: { text: "Перейдіть щоб прочитати деталі; відкрийте для новин; ще посилання. Email mail@example.com." },
+                voice: { languageCode: "uk-UA", name: "uk-UA-Wavenet-B" },
                 audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 24_000 },
             });
             expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({
@@ -344,7 +352,7 @@ describe("Google Cloud TTS quota detection", () => {
     });
 });
 describe("quota alert delivery", () => {
-    const quota = new QuotaExhaustedError("tts", "uk-UA-Chirp3-HD-Achird", "limit <0>", true, "googlecloud");
+    const quota = new QuotaExhaustedError("tts", "uk-UA-Wavenet-B", "limit <0>", true, "googlecloud");
 
     it("renders an escaped notice with the billing link and what is missing", () => {
         const text = formatQuotaAlert(quota);

@@ -37,7 +37,7 @@ export interface DigestOptions {
 }
 
 /**
- * Scrape channels -> OpenRouter digest -> Google Cloud Ukrainian Chirp 3 HD TTS (only when someone is in voice mode) -> Telegram:
+ * Scrape channels -> OpenRouter digest -> Google Cloud Ukrainian WaveNet TTS (only when someone is in voice mode) -> Telegram:
  * audio to the recipients in voice mode, the text with links to everyone.
  * `options` rebuilds a past day: pass the day's window, labels and blob key (see kyivDayWindow).
  * A TTS failure is not fatal: the text digest with links is still delivered. A Cloud TTS quota hit
