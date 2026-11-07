@@ -12,8 +12,8 @@ const DEFAULT_MODEL = "deepseek/deepseek-v4-flash-0731";
 const DEFAULT_ATTEMPTS = 2;
 /** Two attempts × 120 s + 2 s backoff = 242 s, inside the 300 s digest maxDuration (vercel.json); a third attempt would not fit. */
 const DEFAULT_TIMEOUT_MS = 120_000;
-/** The digest JSON is a few thousand tokens; without a cap providers may reserve the model maximum (131k) and stall. */
-const DEFAULT_MAX_TOKENS = 8192;
+/** A busy day's digest fills this cap; lower caps truncated mid-JSON and failed the run. Without a cap providers may reserve the model maximum (131k) and stall. */
+const DEFAULT_MAX_TOKENS = 16384;
 const DEFAULT_RETRY_BASE_MS = 2_000;
 
 export function openRouterModel(env: string | undefined = process.env.OPENROUTER_MODEL): string {
@@ -64,6 +64,25 @@ export function extractJson(content: string): unknown {
     throw new Error(`OpenRouter answer is not JSON: ${content.trim().replace(/\s+/g, " ").slice(0, 160)}`);
 }
 
+/** The model ran out of output budget mid-JSON (finish_reason "length"); the same prompt would truncate again. */
+export class OpenRouterTruncatedError extends Error {
+    readonly finishReason: string;
+    readonly contentChars: number;
+    constructor(finishReason: string, contentChars: number, preview: string) {
+        super(`OpenRouter answer truncated (finish_reason=${finishReason}, ${contentChars} chars): ${preview}`);
+        this.name = "OpenRouterTruncatedError";
+        this.finishReason = finishReason;
+        this.contentChars = contentChars;
+    }
+}
+
+/** True when the answer looks like JSON cut off mid-value rather than prose or a complete invalid object. */
+function looksTruncated(content: string): boolean {
+    const text = content.trim();
+    const inner = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
+    return inner.startsWith("{") && !inner.endsWith("}");
+}
+
 export interface JsonChatOptions {
     user: string;
     /** Overrides OPENROUTER_MODEL for this call (used by the offline model comparison). */
@@ -74,7 +93,7 @@ export interface JsonChatOptions {
     temperature?: number;
     attempts?: number;
     timeoutMs?: number;
-    /** Output cap sent as max_tokens; defaults to 8192. */
+    /** Output cap sent as max_tokens; defaults to 16384. */
     maxTokens?: number;
     /** First retry wait; doubles per attempt. Overridden in tests. */
     retryBaseMs?: number;
@@ -113,13 +132,22 @@ async function requestOnce(options: JsonChatOptions, key: string, model: string)
     if (body.error) throw new OpenRouterHttpError(response.status, JSON.stringify(body.error));
     const choice = body.choices?.[0];
     const content = choice?.message?.content;
+    const finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : "?";
     if (typeof content !== "string" || !content.trim()) {
+        if (finishReason === "length") throw new OpenRouterTruncatedError(finishReason, 0, "(empty)");
         const reasoning = typeof choice?.message?.reasoning === "string" ? choice.message.reasoning.length : 0;
         throw new Error(
-            `OpenRouter (${model}, provider ${String(body.provider ?? "?")}) returned an empty answer: finish_reason=${String(choice?.finish_reason ?? "?")}, reasoningChars=${reasoning}`,
+            `OpenRouter (${model}, provider ${String(body.provider ?? "?")}) returned an empty answer: finish_reason=${finishReason}, reasoningChars=${reasoning}`,
         );
     }
-    return extractJson(content);
+    try {
+        return extractJson(content);
+    } catch (error) {
+        if (finishReason === "length" || looksTruncated(content)) {
+            throw new OpenRouterTruncatedError(finishReason, content.length, content.trim().replace(/\s+/g, " ").slice(0, 120));
+        }
+        throw error;
+    }
 }
 
 /** Sends one chat request and returns the JSON answer; retries transient failures, reports exhausted credits as quota. */
@@ -136,6 +164,8 @@ export async function chatJson(options: JsonChatOptions): Promise<unknown> {
             lastError = error;
             const info = inspectOpenRouterFailure(error);
             console.error(`[asist] OpenRouter ${options.service} attempt ${attempt}/${attempts} failed after ${Date.now() - started}ms: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`);
+            // A truncated answer repeats on an identical prompt: fail fast, the caller can shrink the input (digest does).
+            if (error instanceof OpenRouterTruncatedError) throw error;
             // Out of credits: waiting is pointless. A rate limit gets the remaining attempts, then counts as exhausted.
             if (info.quota && (info.daily || attempt === attempts)) throw toQuotaError(options.service, model, error, info, "openrouter");
             if (info.retryable === false) throw error;

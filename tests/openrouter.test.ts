@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { chatJson, extractJson, openRouterModel, providerSort } from "../src/openrouter.js";
+import { chatJson, extractJson, openRouterModel, providerSort, OpenRouterTruncatedError } from "../src/openrouter.js";
 import { QuotaExhaustedError } from "../src/quota.js";
 import { formatQuotaAlert } from "../src/format.js";
 import { buildDigest, type DigestInputPost } from "../src/digest.js";
@@ -12,6 +12,10 @@ function answer(content: string) {
 
 function errorAnswer(status: number, message: string) {
     return new Response(JSON.stringify({ error: { message, code: status } }), { status });
+}
+
+function lengthAnswer(content: string) {
+    return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "length" }] }), { status: 200 });
 }
 
 const post = (): DigestInputPost => ({
@@ -59,7 +63,7 @@ describe("chatJson", () => {
         const body = JSON.parse(init.body);
         expect(body.model).toBe("deepseek/deepseek-v4-flash-0731");
         expect(body.response_format).toEqual({ type: "json_object" });
-        expect(body.max_tokens).toBe(8192);
+        expect(body.max_tokens).toBe(16384);
         expect(body.provider).toEqual({ sort: "price", require_parameters: true });
         expect(body.reasoning).toEqual({ enabled: false });
         expect(body.messages).toEqual([{ role: "system", content: "sys" }, { role: "user", content: "usr" }]);
@@ -104,6 +108,12 @@ describe("chatJson", () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it("does not retry a truncated answer as the same prompt would truncate again", async () => {
+        fetchMock.mockResolvedValue(lengthAnswer('{ "news": [ { "id": "n1", "importance": "critical", "title": "Мальта підвищує т'));
+        await expect(chatJson({ user: "usr", service: "digest", retryBaseMs: 1 })).rejects.toBeInstanceOf(OpenRouterTruncatedError);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it("defaults the model and lets the environment override it", () => {
         expect(openRouterModel(undefined)).toBe("deepseek/deepseek-v4-flash-0731");
         expect(openRouterModel("anthropic/claude-sonnet-4")).toBe("anthropic/claude-sonnet-4");
@@ -144,5 +154,28 @@ describe("digest through OpenRouter", () => {
         expect(digest.news).toHaveLength(1);
         expect(digest.news[0].links.map((link) => link.url)).toEqual(["https://t.me/chan/1", "https://example.com/flight"]);
         expect(digest.script).toContain("Рейс");
+    });
+
+    it("retries a busy day with the newest posts only when the answer is truncated", async () => {
+        const newer = { ...post(), id: "chan/2", date: "2026-10-23T09:00:00.000Z", text: "Гарячий тур у Єгипет" };
+        fetchMock
+            .mockResolvedValueOnce(lengthAnswer('{ "news": [ { "id": "n1", "importance": "critical", "title": "Мальта підвищує т'))
+            .mockResolvedValueOnce(
+                answer(
+                    JSON.stringify({
+                        news: [{ importance: "critical", title: "Туры", summary: "Єгипет від 9 000 грн", action: "Підготувати добірку", sources: ["m1"] }],
+                        useful: null,
+                        bestOffer: null,
+                        closing: "Підписуйтесь.",
+                    }),
+                ),
+            );
+        const digest = await buildDigest([post(), newer], 24, "за 23 жовтня", "23 жовтня");
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(digest.news).toHaveLength(1);
+        const retryBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+        expect(retryBody.messages[1].content).toContain("Гарячий тур у Єгипет");
+        expect(retryBody.messages[1].content).not.toContain("Новий рейс Київ — Варшава");
     });
 });

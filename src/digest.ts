@@ -1,4 +1,4 @@
-import { chatJson } from "./openrouter.js";
+import { chatJson, OpenRouterTruncatedError } from "./openrouter.js";
 import type { ChannelPost } from "./scrape.js";
 
 /**
@@ -226,7 +226,10 @@ export function kyivDateLabel(now: Date = new Date()): string {
     return now.toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "Europe/Kyiv" });
 }
 
-/** Builds the digest from posts; throws when OpenRouter is unavailable or returns unparseable JSON. */
+/**
+ * Builds the digest from posts. When the model truncates the JSON (output budget hit),
+ * retries with the newest posts only, halving until it fits — a shorter digest beats no digest.
+ */
 export async function buildDigest(
     posts: DigestInputPost[],
     hours: number,
@@ -235,6 +238,16 @@ export async function buildDigest(
     model?: string,
 ): Promise<DigestResult> {
     const sorted = [...posts].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
-    const { prompt, byId } = buildPrompt(sorted, hours, windowLabel);
-    return parseDigest(await generateJson(prompt, model), byId, `ГОЛОВНЕ на сьогодні ${dateLabel}`);
+    const headline = `ГОЛОВНЕ на сьогодні ${dateLabel}`;
+    let limit = sorted.length;
+    for (;;) {
+        const { prompt, byId } = buildPrompt(sorted.slice(-limit), hours, windowLabel);
+        try {
+            return parseDigest(await generateJson(prompt, model), byId, headline);
+        } catch (error) {
+            if (!(error instanceof OpenRouterTruncatedError) || limit <= 1) throw error;
+            limit = Math.max(1, Math.ceil(limit / 2));
+            console.error(`[asist] OpenRouter digest truncated, retrying with newest ${limit} posts`);
+        }
+    }
 }
