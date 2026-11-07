@@ -4,7 +4,7 @@ Personal assistant for a small circle: once a day it reads public Telegram chann
 
 ```
 cron-job.org --(daily, Bearer secret)--> Vercel /api/digest
-  -> scrape t.me/s/<channel> -> OpenRouter digest -> Google Cloud WaveNet (female, MP3, voice mode only) -> your bot -> your chat
+  -> scrape t.me/s/<channel> -> OpenRouter digest -> Google Cloud WaveNet (female, MP3) -> your bot -> your chat
 ```
 
 No database. Hosting is Vercel only; scheduling is cron-job.org.
@@ -16,17 +16,17 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | `OPENROUTER_API_KEY` | OpenRouter key — the digest and the teleprompter replies (text). Paste it in Vercel → Settings → Environment Variables |
 | `OPENROUTER_MODEL` | Optional; default `deepseek/deepseek-v4-flash-0731` (e.g. `google/gemini-2.5-flash` for the old behaviour) |
 | `OPENROUTER_PROVIDER_SORT` | Optional; `price` (default — cheapest host that supports JSON mode), `throughput` or `latency` |
-| `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID` | Google Cloud Text-to-Speech access via Vercel OIDC; needed only for voice mode |
+| `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID` | Google Cloud Text-to-Speech access via Vercel OIDC; needed for the audio digest |
 | `TELEGRAM_BOT_TOKEN` | Your own bot from @BotFather |
 | `TELEGRAM_CHAT_IDS` | Comma separated chat ids of everyone who receives the digest; the first is the owner and also gets failure notices (`TELEGRAM_CHAT_ID` with one id still works) |
 | `CRON_SECRET` | Shared secret; cron-job.org sends `Authorization: Bearer <CRON_SECRET>` |
 | `DIGEST_CHANNELS` | Optional comma list, overrides `src/channels.ts` |
-| `DIGEST_MODE` | Optional; `voice` (default: audio + text) or `text` (text only). Default for people who have not switched it in the chat with `/voice` / `/text` |
+
 
 ## Setup
 1. Create a bot with @BotFather. Every recipient opens it and sends `/start` (Telegram bots cannot message people first).
 2. Locally: put `TELEGRAM_BOT_TOKEN` in `.env.local`, run `npm run chat-id`, copy the printed `TELEGRAM_CHAT_IDS` line. To add a person later: they send `/start`, you rerun it (updates stay ~24 h) and append their id.
-3. In Vercel set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (`vercel env add` or dashboard), then redeploy. For voice mode, configure Google Cloud Workload Identity Federation and the `GCP_*` variables above; no long-lived service-account key is needed.
+3. In Vercel set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (`vercel env add` or dashboard), then redeploy. For the audio digest, configure Google Cloud Workload Identity Federation and the `GCP_*` variables above; no long-lived service-account key is needed.
 4. On cron-job.org create a job: `POST https://<your-domain>/api/digest`, header `Authorization: Bearer <CRON_SECRET>`, daily at the time you want. The endpoint answers `202` immediately and finishes in the background (1-3 min); failures are sent to your chat.
 
 Google Cloud setup for speech: enable `texttospeech.googleapis.com`; create a Workload Identity Federation pool/provider for Vercel with issuer `https://oidc.vercel.com/nikita-bryndaks-projects`, audience `https://vercel.com/nikita-bryndaks-projects`, and a provider condition restricted to `owner:nikita-bryndaks-projects:project:asist:environment:production`. Grant the dedicated service account `roles/serviceusage.serviceUsageConsumer`, and grant that Vercel principal `roles/iam.workloadIdentityUser` on the service account. Set the five `GCP_*` variables above in Vercel. [Vercel–GCP OIDC setup](https://vercel.com/docs/oidc/gcp).
@@ -35,16 +35,13 @@ Google Cloud setup for speech: enable `texttospeech.googleapis.com`; create a Wo
 `POST|GET /api/digest[?hours=24][&sync=1][&day=YYYY-MM-DD]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
 `day` rebuilds that whole Kyiv calendar day (DST-aware: 23, 24 or 25 h) as if it were today's run: same pipeline, the day's headline, stored under `digest/<day>.json`, delivered now. The day must already be over.
 
-## Voice or text: the mode toggle
-Each recipient chooses what the daily run sends them, by messaging the bot:
-- `/voice` — the audio digest plus the text list with links (default).
-- `/text` — only the text list with links; **no Google Cloud TTS request is made**.
-- `/mode` (also `/start`) — shows the current mode and the two switches.
+## Delivery: always audio and text
+There is no mode toggle: every daily run generates the audio digest with Google Cloud TTS and sends it together with the text list and links to every recipient in `TELEGRAM_CHAT_IDS`. A TTS failure does not stop delivery — the text digest still goes out, and a quota failure adds a notice for everyone.
+`/start` (any slash command) replies with a short help: the digest always arrives as audio plus text, and news numbers can be typed for teleprompter text.
 
-The choice is stored per chat as `prefs/<chatId>.json` in the private Blob store, so it survives deployments; the digest overrides nothing at runtime except which chats get the audio. If the store cannot be read, the run falls back to `DIGEST_MODE` and still delivers. When **every** recipient is in `text` mode, `speak()` is never called — no TTS requests are sent and `audio.skipped` is reported in the summary.
 
 ## Replies: typed news numbers
-After each digest — in every mode — the bot closes with `🔴 Найважливіше: 1, 3` (the critical, else important, item numbers) and asks for news numbers so it can send a short text for a post. The director types them (`1`, `1 2 5 19`, `1,3,6`); the bot answers with the teleprompter text (at most 180 characters) about each named item. Voice notes are not processed — the bot replies asking for typed numbers instead.
+After each digest the bot closes with `🔴 Найважливіше: 1, 3` (the critical, else important, item numbers) and asks for news numbers so it can send a short text for a post. The director types them (`1`, `1 2 5 19`, `1,3,6`); the bot answers with the teleprompter text (at most 180 characters) about each named item. Voice notes are not processed — the bot replies asking for typed numbers instead.
 - The digest is stored as `digest/<Kyiv date>.json` in a private Vercel Blob store (`BLOB_STORE_ID` connected to the project; the function uses OIDC, no read-write token). A storage failure does not stop the digest; the number prompt is then not sent.
 - Webhook: `POST /api/telegram` checks `X-Telegram-Bot-Api-Secret-Token` against `TELEGRAM_WEBHOOK_SECRET`. Register once with `https://api.telegram.org/bot<TOKEN>/setWebhook`: `url=https://<domain>/api/telegram`, `secret_token=<TELEGRAM_WEBHOOK_SECRET>`, `allowed_updates=["message"]`.
 

@@ -13,10 +13,6 @@ vi.mock("../src/digest.js", () => ({ buildDigest: buildDigestMock }));
 vi.mock("../src/store.js", () => ({ saveDigest: saveDigestMock, digestDayKey: () => "2026-10-24" }));
 vi.mock("../src/tts.js", () => ({ speak: speakMock }));
 vi.mock("../src/telegram.js", () => ({ sendText: sendTextMock, sendAudioFile: vi.fn(async () => undefined) }));
-vi.mock("../src/prefs.js", () => ({
-    getModes: vi.fn(async (chatIds: string[]) => new Map(chatIds.map((chatId) => [chatId, "text"]))),
-    DEFAULT_MODE: "voice",
-}));
 
 const { runDigest } = await import("../src/run.js");
 const { kyivDayLabel, kyivDayWindow, kyivMidnight } = await import("../src/day-window.js");
@@ -93,8 +89,8 @@ describe("runDigest for an explicit past day", () => {
         expect(scrapeBetween).toHaveBeenCalledWith(expect.any(Array), window.sinceMs, window.untilMs);
         expect(buildDigestMock).toHaveBeenCalledWith(expect.any(Array), 24, "за 23 жовтня", "23 жовтня");
         expect(saveDigestMock).toHaveBeenCalledWith("2026-10-23", expect.objectContaining({ headline: "ГОЛОВНЕ за 23 жовтня" }));
-        expect(speakMock).not.toHaveBeenCalled();
-        expect(summary.audio.skipped).toContain("текстовому");
+        expect(speakMock).toHaveBeenCalledTimes(1);
+        expect(summary.audio.ok).toBe(true);
         expect(summary.newsCount).toBe(1);
     });
 

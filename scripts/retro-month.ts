@@ -10,7 +10,6 @@ import { formatAudioCaption, formatLinksMessages } from "../src/format.js";
 import { speak } from "../src/tts.js";
 import { sendAudioFile, sendText } from "../src/telegram.js";
 import { resolveRecipients } from "../src/recipients.js";
-import { getModes } from "../src/prefs.js";
 
 const KYIV = "Europe/Kyiv";
 
@@ -51,8 +50,6 @@ for (const channel of channels) {
 console.log(`[retro] total ${arg} posts collected: ${totalPosts}`);
 
 const recipients = resolveRecipients();
-const modes = await getModes(recipients);
-const voiceRecipients = recipients.filter((chatId) => modes.get(chatId) === "voice");
 const summary: Array<{ day: string; posts: number; news?: number; audioOk?: boolean; error?: string }> = [];
 
 for (let d = 1; d <= daysInMonth; d += 1) {
@@ -68,10 +65,10 @@ for (let d = 1; d <= daysInMonth; d += 1) {
         console.log(`[retro] ${day}: digesting ${posts.length} posts…`);
         const digest = await buildDigest(posts, 24, `за ${pretty}`, pretty);
         let audioOk = false;
-        if (digest.script && voiceRecipients.length > 0) {
+        if (digest.script) {
             try {
                 const speech = await speak(digest.script);
-                for (const chatId of voiceRecipients) {
+                for (const chatId of recipients) {
                     await sendAudioFile(chatId, speech.mp3, {
                         filename: `digest-${day}.mp3`,
                         title: `Головне за ${pretty}`,

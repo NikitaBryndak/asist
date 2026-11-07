@@ -4,11 +4,10 @@ import { resolveRecipients } from "../src/recipients.js";
 import { loadLatestDigest } from "../src/store.js";
 import { sendText, type TgUpdate } from "../src/telegram.js";
 import { makeTeleprompter, parseNewsNumbers } from "../src/voice.js";
-import { getMode, modeLabel, parseModeCommand, setMode, type DigestMode } from "../src/prefs.js";
 
 /**
  * Telegram webhook for replies from the director.
- * - /voice, /text, /mode, /start: switch or report the delivery mode (audio + text, or text only).
+ * - /start (or any slash command): help — the digest always arrives as audio plus text.
  * - Typed numbers ("1 2 5 19"): teleprompter text for those digest items.
  * Voice notes are not processed; accepted from every chat in TELEGRAM_CHAT_IDS.
  * Telegram must be registered with setWebhook(secret_token = TELEGRAM_WEBHOOK_SECRET).
@@ -26,21 +25,11 @@ function escapeHtml(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Saves the chosen mode and confirms it; the person is told when the switch did not stick. */
-async function applyMode(chatId: string, mode: DigestMode): Promise<void> {
-    try {
-        await setMode(chatId, mode);
-        await sendText(chatId, `Готово: дайджест приходитиме ${modeLabel(mode)}.`);
-    } catch (error) {
-        console.error("[asist] saving digest mode failed:", error);
-        await sendText(chatId, "Не вдалося зберегти вибір, спробуйте ще раз.");
-    }
+/** /start (and any slash command, incl. the old /voice /text /mode): the digest always arrives as audio plus text. */
+async function showHelp(chatId: string): Promise<void> {
+    await sendText(chatId, "Дайджест завжди приходить з аудіо і текстом з посиланнями.\nНапишіть номери новин через пробіл, наприклад: 1 2 5 19 — надішлю короткий текст для телесуфлера.");
 }
 
-async function showMode(chatId: string): Promise<void> {
-    const mode = await getMode(chatId);
-    await sendText(chatId, `Зараз дайджест приходить ${modeLabel(mode)}.\nПеремикачі: /voice — аудіо і текст, /text — лише текст без аудіо.`);
-}
 
 /** Typed numbers ("1 2 5 19"): one message with the teleprompter text of each named item, in the order typed. */
 async function handleText(chatId: string, text: string): Promise<void> {
@@ -76,9 +65,8 @@ async function handle(request: Request): Promise<Response> {
     if (!resolveRecipients().includes(chatId)) return new Response("ok");
 
     let job: Promise<void>;
-    const command = parseModeCommand(message.text);
-    if (command) {
-        job = command.kind === "set" ? applyMode(chatId, command.mode) : showMode(chatId);
+    if (message.text?.trim().startsWith("/")) {
+        job = showHelp(chatId);
     } else if (message.text) {
         job = handleText(chatId, message.text);
     } else if (message.voice) {

@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { setModeMock, getModeMock, sendTextMock, makeTeleprompterMock, loadDigestMock, pending } = vi.hoisted(() => ({
-    setModeMock: vi.fn<(chatId: string, mode: string) => Promise<void>>(async () => undefined),
-    getModeMock: vi.fn<(chatId: string) => Promise<string>>(async () => "text"),
+const { sendTextMock, makeTeleprompterMock, loadDigestMock, pending } = vi.hoisted(() => ({
     sendTextMock: vi.fn<(chatId: string, html: string) => Promise<void>>(async () => undefined),
     makeTeleprompterMock: vi.fn<(item: unknown) => Promise<string>>(async () => "Текст для телесуфлера."),
     loadDigestMock: vi.fn(),
@@ -15,10 +13,6 @@ vi.mock("../src/store.js", () => ({ loadLatestDigest: loadDigestMock }));
 vi.mock("../src/voice.js", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../src/voice.js")>();
     return { ...actual, makeTeleprompter: makeTeleprompterMock };
-});
-vi.mock("../src/prefs.js", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("../src/prefs.js")>();
-    return { ...actual, setMode: setModeMock, getMode: getModeMock };
 });
 
 const { POST } = await import("../api/telegram.js");
@@ -40,8 +34,6 @@ async function send(body: Record<string, unknown>) {
 }
 
 beforeEach(() => {
-    setModeMock.mockClear();
-    getModeMock.mockClear();
     sendTextMock.mockClear();
     makeTeleprompterMock.mockClear();
     loadDigestMock.mockReset();
@@ -62,28 +54,21 @@ afterEach(() => {
 });
 
 describe("telegram webhook", () => {
-    it("switches to text mode on /text and confirms it", async () => {
+    it("answers every slash command with the always-audio help", async () => {
         await send({ text: "/text@asist_bot" });
-        expect(setModeMock).toHaveBeenCalledWith("10001", "text");
-        expect(sendTextMock.mock.calls[0][1]).toContain("лише текстом");
-    });
+        expect(sendTextMock.mock.calls[0][1]).toContain("аудіо і текстом");
 
-    it("switches to voice mode on /voice", async () => {
         await send({ text: "/voice" });
-        expect(setModeMock).toHaveBeenCalledWith("10001", "voice");
-        expect(sendTextMock.mock.calls[0][1]).toContain("голосом");
-    });
+        expect(sendTextMock.mock.calls[1][1]).toContain("аудіо і текстом");
 
-    it("reports the current mode on /mode and /start", async () => {
-        getModeMock.mockResolvedValueOnce("text");
         await send({ text: "/mode" });
-        expect(sendTextMock.mock.calls[0][1]).toContain("/voice");
-        expect(setModeMock).not.toHaveBeenCalled();
+        expect(sendTextMock.mock.calls[2][1]).toContain("аудіо і текстом");
+        expect(makeTeleprompterMock).not.toHaveBeenCalled();
 
-        getModeMock.mockResolvedValueOnce("voice");
         await send({ text: "/start" });
-        expect(sendTextMock.mock.calls[1][1]).toContain("голосом");
+        expect(sendTextMock.mock.calls[3][1]).toContain("аудіо і текстом");
     });
+
 
     it("serves typed numbers and ignores voice notes", async () => {
         await send({ text: "1 5 9" });

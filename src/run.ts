@@ -7,7 +7,6 @@ import { scrapeChannelsBetween } from "./scrape.js";
 import { sendAudioFile, sendText } from "./telegram.js";
 import { speak, type SpeechResult } from "./tts.js";
 import { digestDayKey, saveDigest } from "./store.js";
-import { DEFAULT_MODE, getModes, type DigestMode } from "./prefs.js";
 
 export const DEFAULT_WINDOW_HOURS = 24;
 export const MAX_WINDOW_HOURS = 72;
@@ -17,8 +16,8 @@ export interface RunSummary {
     channelsFailed: Array<{ channel: string; error: string }>;
     postCount: number;
     newsCount: number;
-    audio: { ok: boolean; durationSec?: number; error?: string; skipped?: string };
-    deliveries: Array<{ chatId: string; mode: DigestMode; ok: boolean; error?: string }>;
+    audio: { ok: boolean; durationSec?: number; error?: string };
+    deliveries: Array<{ chatId: string; ok: boolean; error?: string }>;
     /** Digest saved for the voice reply; false means voice replies are unavailable today (delivery still happened). */
     stored: boolean;
     /** Wall-clock split of the run, for diagnosing slow days. */
@@ -37,16 +36,14 @@ export interface DigestOptions {
 }
 
 /**
- * Scrape channels -> OpenRouter digest -> Google Cloud Ukrainian WaveNet TTS (only when someone is in voice mode) -> Telegram:
- * audio to the recipients in voice mode, the text with links to everyone.
+ * Scrape channels -> OpenRouter digest -> Google Cloud Ukrainian WaveNet TTS -> Telegram:
+ * everyone gets the audio digest and the text with links.
  * `options` rebuilds a past day: pass the day's window, labels and blob key (see kyivDayWindow).
  * A TTS failure is not fatal: the text digest with links is still delivered. A Cloud TTS quota hit
  * is reported to every recipient; digest quota failures are reported by the caller's notifyFailure.
  */
 export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: DigestOptions = {}): Promise<RunSummary> {
     const recipients = resolveRecipients(); // fail fast before scraping or generating the digest
-    const modes = await getModes(recipients);
-    const wantsVoice = recipients.filter((chatId) => modes.get(chatId) === "voice");
     const untilMs = options.untilMs ?? Date.now();
     const scrapeStarted = Date.now();
     const scraped = await scrapeChannelsBetween(resolveChannels(), untilMs - hours * 3_600_000, untilMs);
@@ -78,10 +75,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
     let speech: SpeechResult | null = null;
     let quotaAlert: QuotaExhaustedError | null = null;
     let audio: RunSummary["audio"] = { ok: false, error: "немає тексту для озвучення" };
-    if (digest.script && wantsVoice.length === 0) {
-        // Text-only day: nobody wants audio, so no Cloud TTS requests or cost.
-        audio = { ok: false, skipped: "усі отримувачі в текстовому режимі" };
-    } else if (digest.script) {
+    if (digest.script) {
         try {
             speech = await speak(digest.script);
             audio = { ok: true, durationSec: speech.durationSec };
@@ -97,19 +91,18 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
     const filename = `digest-${dayKey}.mp3`;
     const deliveries: RunSummary["deliveries"] = [];
     for (const chatId of recipients) {
-        const mode = modes.get(chatId) ?? DEFAULT_MODE;
         try {
-            if (speech && mode === "voice") {
+            if (speech) {
                 await sendAudioFile(chatId, speech.mp3, { filename, title: "Новини за добу", performer: "Asist", durationSec: speech.durationSec, caption });
             }
             for (const text of messages) await sendText(chatId, text);
             if (stored && digest.news.length > 0) {
                 await sendText(chatId, formatNumberPrompt(digest));
             }
-            deliveries.push({ chatId, mode, ok: true });
+            deliveries.push({ chatId, ok: true });
         } catch (error) {
             // One unreachable person (e.g. never pressed /start) must not block the others.
-            deliveries.push({ chatId, mode, ok: false, error: error instanceof Error ? error.message : String(error) });
+            deliveries.push({ chatId, ok: false, error: error instanceof Error ? error.message : String(error) });
         }
     }
     // After the digest itself, so the recipients get the news first and then learn why the audio is missing.
