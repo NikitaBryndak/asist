@@ -40,12 +40,20 @@ function formatOffer(offer: DigestOffer): string {
     return lines.join("\n\n");
 }
 
+/** Splits an overlong block into Telegram-sized pieces; nothing is cut off. */
+function chunkBlock(block: string): string[] {
+    if (block.length <= TELEGRAM_TEXT_LIMIT) return [block];
+    const chunks: string[] = [];
+    for (let i = 0; i < block.length; i += TELEGRAM_TEXT_LIMIT) chunks.push(block.slice(i, i + TELEGRAM_TEXT_LIMIT));
+    return chunks;
+}
+
 /** Text companion to the audio: useful item and best offer (verbatim post text) first, then every news item with links. Split into Telegram-sized messages. */
 export function formatLinksMessages(digest: DigestResult): string[] {
     const blocks: string[] = [];
-    if (digest.useful) blocks.push(formatSpotlight("🎯", "Корисне", digest.useful).slice(0, TELEGRAM_TEXT_LIMIT));
-    if (digest.bestOffer) blocks.push(formatOffer(digest.bestOffer).slice(0, TELEGRAM_TEXT_LIMIT));
-    digest.news.forEach((item, index) => blocks.push(formatItem(item, index + 1).slice(0, TELEGRAM_TEXT_LIMIT)));
+    if (digest.useful) blocks.push(...chunkBlock(formatSpotlight("🎯", "Корисне", digest.useful)));
+    if (digest.bestOffer) blocks.push(...chunkBlock(formatOffer(digest.bestOffer)));
+    digest.news.forEach((item, index) => blocks.push(...chunkBlock(formatItem(item, index + 1))));
     if (blocks.length === 0) return [`<b>Новин за добу немає.</b>\n${escapeHtml(digest.headline)}`];
     const messages: string[] = [];
     let current = "";

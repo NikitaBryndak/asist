@@ -49,13 +49,12 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
     const scraped = await scrapeChannelsBetween(resolveChannels(), untilMs - hours * 3_600_000, untilMs);
     const scrapeMs = Date.now() - scrapeStarted;
     const failed = scraped.filter((r) => r.error).map((r) => ({ channel: r.channel, error: r.error as string }));
-    if (failed.length === scraped.length) {
-        throw new Error(`Жоден канал не вдалося прочитати: ${failed.map((f) => `${f.channel}: ${f.error}`).join("; ")}`);
+    // Any unread channel means the digest would be partial — fail loudly instead of omitting its posts.
+    if (failed.length > 0) {
+        throw new Error(`Не вдалося повністю прочитати канали: ${failed.map((f) => `${f.channel}: ${f.error}`).join("; ")}`);
     }
 
-    const posts: DigestInputPost[] = scraped
-        .flatMap((r) => r.posts.map((p) => ({ ...p, label: r.channel })))
-        .filter((p) => p.text.trim() || p.links.length > 0);
+    const posts: DigestInputPost[] = scraped.flatMap((r) => r.posts.map((p) => ({ ...p, label: r.channel })));
     if (posts.length === 0) {
         throw new Error(options.dateLabel ? `За ${options.dateLabel} у каналах немає постів` : `За останні ${hours} год у каналах немає постів`);
     }

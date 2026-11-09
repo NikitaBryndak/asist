@@ -23,9 +23,10 @@ export interface ChannelScrapeResult {
 }
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36";
-const MAX_PAGES = 10;
+const MAX_PAGES = 50;
 const PAGE_TIMEOUT_MS = 12_000;
 const PAGE_PAUSE_MS = 300;
+const PAGE_RETRIES = 1;
 
 /** Telegram usernames: 5-32 chars, letters/digits/underscore, start with a letter. */
 export const CHANNEL_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
@@ -80,7 +81,7 @@ export function parseChannelPage(html: string, channel: string): { posts: Channe
     return { posts, minId: numbers.length ? Math.min(...numbers) : null };
 }
 
-async function fetchChannelPage(channel: string, before?: number): Promise<string> {
+async function fetchChannelPageOnce(channel: string, before?: number): Promise<string> {
     const url = `https://t.me/s/${encodeURIComponent(channel)}${before ? `?before=${before}` : ""}`;
     const res = await fetch(url, {
         headers: { "User-Agent": USER_AGENT, "Accept-Language": "uk,en;q=0.8" },
@@ -91,13 +92,25 @@ async function fetchChannelPage(channel: string, before?: number): Promise<strin
     return res.text();
 }
 
+/** One page fetch with a single retry after a short pause; a flaky page must not lose posts. */
+async function fetchChannelPage(channel: string, before?: number): Promise<string> {
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            return await fetchChannelPageOnce(channel, before);
+        } catch (error) {
+            if (attempt >= PAGE_RETRIES) throw error;
+            await pause(1000);
+        }
+    }
+}
+
 function pause(ms: number): Promise<void> {
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, ms);
     return promise;
 }
 
-/** Posts of one public channel inside [sinceMs, untilMs] (pages newest-first). */
+/** Posts of one public channel inside [sinceMs, untilMs] (pages newest-first). Collected posts survive a mid-paging error, but the error is always reported; hitting the page cap while the window is unexhausted is also reported, so a scrape is never silently partial. */
 export async function scrapeChannel(
     channel: string,
     sinceMs: number,
@@ -105,30 +118,36 @@ export async function scrapeChannel(
     untilMs = Number.POSITIVE_INFINITY,
 ): Promise<ChannelScrapeResult> {
     const collected: ChannelPost[] = [];
+    let error: string | undefined;
+    let complete = false;
     try {
         let before: number | undefined;
         for (let page = 0; page < maxPages; page += 1) {
             const { posts, minId } = parseChannelPage(await fetchChannelPage(channel, before), channel);
             if (posts.length === 0) {
                 if (page === 0) throw new Error("немає публічного перегляду (закритий канал або вимкнено web-preview)");
+                complete = true;
                 break;
             }
             collected.push(...posts);
             const oldest = Math.min(...posts.map((p) => Date.parse(p.date)));
-            if (oldest < sinceMs || !minId || minId <= 1) break;
+            if (oldest < sinceMs || !minId || minId <= 1) {
+                complete = true;
+                break;
+            }
             before = minId;
             await pause(PAGE_PAUSE_MS);
         }
-    } catch (error) {
-        return { channel, posts: [], error: error instanceof Error ? error.message : String(error) };
+    } catch (caught) {
+        error = caught instanceof Error ? caught.message : String(caught);
     }
-    return {
-        channel,
-        posts: collected.filter((p) => {
-            const at = Date.parse(p.date);
-            return at >= sinceMs && at <= untilMs;
-        }),
-    };
+    const posts = collected.filter((p) => {
+        const at = Date.parse(p.date);
+        return at >= sinceMs && at <= untilMs;
+    });
+    if (error) return { channel, posts, error };
+    if (!complete) return { channel, posts, error: `пройдено ${maxPages} сторінок, а вікно ще не вичерпано — дайджест може бути неповним` };
+    return { channel, posts };
 }
 
 /** Scrapes channels with bounded parallelism so ~40 channels finish well inside the function timeout. */

@@ -156,26 +156,9 @@ describe("digest through OpenRouter", () => {
         expect(digest.script).toContain("Рейс");
     });
 
-    it("retries a busy day with the newest posts only when the answer is truncated", async () => {
-        const newer = { ...post(), id: "chan/2", date: "2026-10-23T09:00:00.000Z", text: "Гарячий тур у Єгипет" };
-        fetchMock
-            .mockResolvedValueOnce(lengthAnswer('{ "news": [ { "id": "n1", "importance": "critical", "title": "Мальта підвищує т'))
-            .mockResolvedValueOnce(
-                answer(
-                    JSON.stringify({
-                        news: [{ importance: "critical", title: "Туры", summary: "Єгипет від 9 000 грн", action: "Підготувати добірку", sources: ["m1"] }],
-                        useful: null,
-                        bestOffer: null,
-                        closing: "Підписуйтесь.",
-                    }),
-                ),
-            );
-        const digest = await buildDigest([post(), newer], 24, "за 23 жовтня", "23 жовтня");
-
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-        expect(digest.news).toHaveLength(1);
-        const retryBody = JSON.parse(fetchMock.mock.calls[1][1].body);
-        expect(retryBody.messages[1].content).toContain("Гарячий тур у Єгипет");
-        expect(retryBody.messages[1].content).not.toContain("Новий рейс Київ — Варшава");
+    it("fails loudly instead of halving the input when a batch answer is truncated", async () => {
+        fetchMock.mockResolvedValueOnce(lengthAnswer('{ "news": [ { "id": "n1", "importance": "critical", "title": "Мальта підвищує т'));
+        await expect(buildDigest([post()], 24, "за 23 жовтня", "23 жовтня")).rejects.toBeInstanceOf(OpenRouterTruncatedError);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });

@@ -35,6 +35,10 @@ Google Cloud setup for speech: enable `texttospeech.googleapis.com`; create a Wo
 `POST|GET /api/digest[?hours=24][&sync=1][&day=YYYY-MM-DD]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
 `day` rebuilds that whole Kyiv calendar day (DST-aware: 23, 24 or 25 h) as if it were today's run: same pipeline, the day's headline, stored under `digest/<day>.json`, delivered now. The day must already be over.
 
+## Completeness: every post, no omissions
+Every post scraped from every channel is summarized in the report — no deduplication, no filtering, no input caps that drop posts. Posts are split into batches (one model call per batch) so the output budget never forces a drop; after each pass the cited post ids are checked against the input, uncovered posts are asked about again (repair rounds), and any post the model still ignores gets a deterministic item with its verbatim text and source link. A post with no text (media only) still gets its own item, and long text blocks are split across messages instead of being cut off.
+Two deliberate tradeoffs keep that promise honest: if any channel cannot be read completely, the whole run fails loudly (the owner gets a failure notice naming the channel) instead of delivering a partial digest; and a truncated model answer fails the run rather than silently shortening the input. A failed useful/offer selection, by contrast, never loses the news itself.
+
 ## Delivery: always audio and text
 There is no mode toggle: every daily run generates the audio digest with Google Cloud TTS and sends it together with the text list and links to every recipient in `TELEGRAM_CHAT_IDS`. A TTS failure does not stop delivery — the text digest still goes out, and a quota failure adds a notice for everyone.
 `/start` (any slash command) replies with a short help: the digest always arrives as audio plus text, and news numbers can be typed for teleprompter text.
