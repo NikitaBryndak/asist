@@ -22,6 +22,8 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | `CRON_SECRET` | Shared secret; cron-job.org sends `Authorization: Bearer <CRON_SECRET>` |
 | `DIGEST_CHANNELS` | Optional comma list, overrides `src/channels.ts` |
 
+Websites (WordPress, read via `/wp-json/wp/v2/posts`) are listed in `src/sites.ts` (`DEFAULT_SITES`, currently avianews.com); each article is treated like one channel post and cited with its own URL.
+
 
 ## Setup
 1. Create a bot with @BotFather. Every recipient opens it and sends `/start` (Telegram bots cannot message people first).

@@ -9,6 +9,7 @@ const { scrapeBetween, buildDigestMock, saveDigestMock, speakMock, sendTextMock 
 }));
 
 vi.mock("../src/scrape.js", () => ({ scrapeChannelsBetween: scrapeBetween }));
+vi.mock("../src/sites.js", () => ({ DEFAULT_SITES: ["https://example.com"], scrapeSitesBetween: vi.fn(async () => []) }));
 vi.mock("../src/digest.js", () => ({ buildDigest: buildDigestMock }));
 vi.mock("../src/store.js", () => ({ saveDigest: saveDigestMock, digestDayKey: () => "2026-10-24" }));
 vi.mock("../src/tts.js", () => ({ speak: speakMock }));

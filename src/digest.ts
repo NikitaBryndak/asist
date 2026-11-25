@@ -102,7 +102,7 @@ interface RawDigest {
 }
 
 function postUrl(post: ChannelPost): string {
-    return `https://t.me/${post.id}`;
+    return post.url ?? `https://t.me/${post.id}`;
 }
 
 /** Numbers the posts ("m1"…) and renders the model input for one batch. Every given post is rendered; batching bounds the size. */

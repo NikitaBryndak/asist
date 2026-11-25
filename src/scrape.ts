@@ -14,6 +14,8 @@ export interface ChannelPost {
     /** External links found in the post text (http/https). */
     links: string[];
     hasMedia: boolean;
+    /** Direct link to the post when it is not a t.me post (website articles). */
+    url?: string;
 }
 
 export interface ChannelScrapeResult {

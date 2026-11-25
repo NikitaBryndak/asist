@@ -4,6 +4,7 @@ import { formatAudioCaption, formatLinksMessages, formatNumberPrompt, formatQuot
 import { QuotaExhaustedError } from "./quota.js";
 import { resolveRecipients } from "./recipients.js";
 import { scrapeChannelsBetween } from "./scrape.js";
+import { DEFAULT_SITES, scrapeSitesBetween } from "./sites.js";
 import { sendAudioFile, sendText } from "./telegram.js";
 import { speak, type SpeechResult } from "./tts.js";
 import { digestDayKey, saveDigest } from "./store.js";
@@ -46,7 +47,8 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
     const recipients = resolveRecipients(); // fail fast before scraping or generating the digest
     const untilMs = options.untilMs ?? Date.now();
     const scrapeStarted = Date.now();
-    const scraped = await scrapeChannelsBetween(resolveChannels(), untilMs - hours * 3_600_000, untilMs);
+    const sinceMs = untilMs - hours * 3_600_000;
+    const scraped = (await Promise.all([scrapeChannelsBetween(resolveChannels(), sinceMs, untilMs), scrapeSitesBetween(DEFAULT_SITES, sinceMs, untilMs)])).flat();
     const scrapeMs = Date.now() - scrapeStarted;
     const failed = scraped.filter((r) => r.error).map((r) => ({ channel: r.channel, error: r.error as string }));
     // Any unread channel means the digest would be partial — fail loudly instead of omitting its posts.
