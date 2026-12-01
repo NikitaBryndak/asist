@@ -54,19 +54,19 @@ afterEach(() => {
 });
 
 describe("telegram webhook", () => {
-    it("answers every slash command with the always-audio help", async () => {
+    it("answers every slash command with the text-delivery help", async () => {
         await send({ text: "/text@asist_bot" });
-        expect(sendTextMock.mock.calls[0][1]).toContain("аудіо і текстом");
+        expect(sendTextMock.mock.calls[0][1]).toContain("текстом з посиланнями");
 
         await send({ text: "/voice" });
-        expect(sendTextMock.mock.calls[1][1]).toContain("аудіо і текстом");
+        expect(sendTextMock.mock.calls[1][1]).toContain("текстом з посиланнями");
 
         await send({ text: "/mode" });
-        expect(sendTextMock.mock.calls[2][1]).toContain("аудіо і текстом");
+        expect(sendTextMock.mock.calls[2][1]).toContain("текстом з посиланнями");
         expect(makeTeleprompterMock).not.toHaveBeenCalled();
 
         await send({ text: "/start" });
-        expect(sendTextMock.mock.calls[3][1]).toContain("аудіо і текстом");
+        expect(sendTextMock.mock.calls[3][1]).toContain("текстом з посиланнями");
     });
 
 

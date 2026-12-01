@@ -1,4 +1,5 @@
 import { resolveChannels } from "./channels.js";
+import { isAudioEnabled } from "./audio.js";
 import { buildDigest, type DigestInputPost } from "./digest.js";
 import { formatAudioCaption, formatLinksMessages, formatNumberPrompt, formatQuotaAlert } from "./format.js";
 import { QuotaExhaustedError } from "./quota.js";
@@ -17,7 +18,8 @@ export interface RunSummary {
     channelsFailed: Array<{ channel: string; error: string }>;
     postCount: number;
     newsCount: number;
-    audio: { ok: boolean; durationSec?: number; error?: string };
+    /** Speech stage: `disabled` means DIGEST_AUDIO is off, so no speech was requested at all. */
+    audio: { ok: boolean; disabled?: boolean; durationSec?: number; error?: string };
     deliveries: Array<{ chatId: string; ok: boolean; error?: string }>;
     /** Digest saved for the voice reply; false means voice replies are unavailable today (delivery still happened). */
     stored: boolean;
@@ -37,8 +39,8 @@ export interface DigestOptions {
 }
 
 /**
- * Scrape channels -> OpenRouter digest -> Google Cloud Ukrainian WaveNet TTS -> Telegram:
- * everyone gets the audio digest and the text with links.
+ * Scrape channels -> OpenRouter digest -> Telegram: everyone gets the text digest with links; with
+ * DIGEST_AUDIO enabled it is also spoken by Google Cloud Ukrainian WaveNet.
  * `options` rebuilds a past day: pass the day's window, labels and blob key (see kyivDayWindow).
  * A TTS failure is not fatal: the text digest with links is still delivered. A Cloud TTS quota hit
  * is reported to every recipient; digest quota failures are reported by the caller's notifyFailure.
@@ -73,10 +75,11 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
         },
     );
 
+    const audioEnabled = isAudioEnabled();
     let speech: SpeechResult | null = null;
     let quotaAlert: QuotaExhaustedError | null = null;
-    let audio: RunSummary["audio"] = { ok: false, error: "немає тексту для озвучення" };
-    if (digest.script) {
+    let audio: RunSummary["audio"] = audioEnabled ? { ok: false, error: "немає тексту для озвучення" } : { ok: false, disabled: true };
+    if (audioEnabled && digest.script) {
         try {
             speech = await speak(digest.script);
             audio = { ok: true, durationSec: speech.durationSec };

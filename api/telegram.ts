@@ -7,7 +7,7 @@ import { makeTeleprompter, parseNewsNumbers } from "../src/voice.js";
 
 /**
  * Telegram webhook for replies from the director.
- * - /start (or any slash command): help — the digest always arrives as audio plus text.
+ * - /start (or any slash command): help — the digest arrives as text with links (audio only with DIGEST_AUDIO).
  * - Typed numbers ("1 2 5 19"): teleprompter text for those digest items.
  * Voice notes are not processed; accepted from every chat in TELEGRAM_CHAT_IDS.
  * Telegram must be registered with setWebhook(secret_token = TELEGRAM_WEBHOOK_SECRET).
@@ -25,9 +25,9 @@ function escapeHtml(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** /start (and any slash command, incl. the old /voice /text /mode): the digest always arrives as audio plus text. */
+/** /start (and any slash command, incl. the old /voice /text /mode): the digest arrives as text, audio only when DIGEST_AUDIO is on. */
 async function showHelp(chatId: string): Promise<void> {
-    await sendText(chatId, "Дайджест завжди приходить з аудіо і текстом з посиланнями.\nНапишіть номери новин через пробіл, наприклад: 1 2 5 19 — надішлю короткий текст для телесуфлера.");
+    await sendText(chatId, "Дайджест приходить текстом з посиланнями.\nНапишіть номери новин через пробіл, наприклад: 1 2 5 19 — надішлю короткий текст для телесуфлера.");
 }
 
 

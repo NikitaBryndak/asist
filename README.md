@@ -1,10 +1,10 @@
 # asist
 
-Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian audio digest using Google Cloud WaveNet plus a text list with links to a list of Telegram chats.
+Personal assistant for a small circle: once a day it reads public Telegram channels of travel operators, covers ALL their news (not only the headlines; ordered critical, important, regular, with promos last), and sends a Ukrainian text list with links to a list of Telegram chats. Optional audio digest (Google Cloud WaveNet) behind `DIGEST_AUDIO`.
 
 ```
 cron-job.org --(daily, Bearer secret)--> Vercel /api/digest
-  -> scrape t.me/s/<channel> -> OpenRouter digest -> Google Cloud WaveNet (female, MP3) -> your bot -> your chat
+  -> scrape t.me/s/<channel> -> OpenRouter digest -> your bot -> your chat   (Google Cloud WaveNet MP3 only with DIGEST_AUDIO=1)
 ```
 
 No database. Hosting is Vercel only; scheduling is cron-job.org.
@@ -16,7 +16,8 @@ No database. Hosting is Vercel only; scheduling is cron-job.org.
 | `OPENROUTER_API_KEY` | OpenRouter key — the digest and the teleprompter replies (text). Paste it in Vercel → Settings → Environment Variables |
 | `OPENROUTER_MODEL` | Optional; default `deepseek/deepseek-v4-flash-0731` (e.g. `google/gemini-2.5-flash` for the old behaviour) |
 | `OPENROUTER_PROVIDER_SORT` | Optional; `price` (default — cheapest host that supports JSON mode), `throughput` or `latency` |
-| `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID` | Google Cloud Text-to-Speech access via Vercel OIDC; needed for the audio digest |
+| `DIGEST_AUDIO` | Optional; `1`/`true`/`yes`/`on` also generates and sends the spoken digest. Off by default — the digest is delivered as text only |
+| `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_SERVICE_ACCOUNT_EMAIL`, `GCP_WORKLOAD_IDENTITY_POOL_ID`, `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID` | Google Cloud Text-to-Speech access via Vercel OIDC; only needed when `DIGEST_AUDIO` is enabled |
 | `TELEGRAM_BOT_TOKEN` | Your own bot from @BotFather |
 | `TELEGRAM_CHAT_IDS` | Comma separated chat ids of everyone who receives the digest; the first is the owner and also gets failure notices (`TELEGRAM_CHAT_ID` with one id still works) |
 | `CRON_SECRET` | Shared secret; cron-job.org sends `Authorization: Bearer <CRON_SECRET>` |
@@ -28,10 +29,10 @@ Websites (WordPress, read via `/wp-json/wp/v2/posts`) are listed in `src/sites.t
 ## Setup
 1. Create a bot with @BotFather. Every recipient opens it and sends `/start` (Telegram bots cannot message people first).
 2. Locally: put `TELEGRAM_BOT_TOKEN` in `.env.local`, run `npm run chat-id`, copy the printed `TELEGRAM_CHAT_IDS` line. To add a person later: they send `/start`, you rerun it (updates stay ~24 h) and append their id.
-3. In Vercel set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (`vercel env add` or dashboard), then redeploy. For the audio digest, configure Google Cloud Workload Identity Federation and the `GCP_*` variables above; no long-lived service-account key is needed.
+3. In Vercel set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (`vercel env add` or dashboard), then redeploy. For the audio digest, set `DIGEST_AUDIO=1`, configure Google Cloud Workload Identity Federation and the `GCP_*` variables above; no long-lived service-account key is needed.
 4. On cron-job.org create a job: `POST https://<your-domain>/api/digest`, header `Authorization: Bearer <CRON_SECRET>`, daily at the time you want. The endpoint answers `202` immediately and finishes in the background (1-3 min); failures are sent to your chat.
 
-Google Cloud setup for speech: enable `texttospeech.googleapis.com`; create a Workload Identity Federation pool/provider for Vercel with issuer `https://oidc.vercel.com/nikita-bryndaks-projects`, audience `https://vercel.com/nikita-bryndaks-projects`, and a provider condition restricted to `owner:nikita-bryndaks-projects:project:asist:environment:production`. Grant the dedicated service account `roles/serviceusage.serviceUsageConsumer`, and grant that Vercel principal `roles/iam.workloadIdentityUser` on the service account. Set the five `GCP_*` variables above in Vercel. [Vercel–GCP OIDC setup](https://vercel.com/docs/oidc/gcp).
+Google Cloud setup for speech (only needed with `DIGEST_AUDIO=1`): enable `texttospeech.googleapis.com`; create a Workload Identity Federation pool/provider for Vercel with issuer `https://oidc.vercel.com/nikita-bryndaks-projects`, audience `https://vercel.com/nikita-bryndaks-projects`, and a provider condition restricted to `owner:nikita-bryndaks-projects:project:asist:environment:production`. Grant the dedicated service account `roles/serviceusage.serviceUsageConsumer`, and grant that Vercel principal `roles/iam.workloadIdentityUser` on the service account. Set the five `GCP_*` variables above in Vercel. [Vercel–GCP OIDC setup](https://vercel.com/docs/oidc/gcp).
 
 ## Endpoint
 `POST|GET /api/digest[?hours=24][&sync=1][&day=YYYY-MM-DD]`: `hours` 1-72; `sync=1` runs inline and returns the summary as JSON (use it to test with curl, it can take up to ~3 minutes).
@@ -41,9 +42,9 @@ Google Cloud setup for speech: enable `texttospeech.googleapis.com`; create a Wo
 Every post scraped from every channel is summarized in the report — no deduplication, no filtering, no input caps that drop posts. Posts are split into batches (one model call per batch) so the output budget never forces a drop; after each pass the cited post ids are checked against the input, uncovered posts are asked about again (repair rounds), and any post the model still ignores gets a deterministic item with its verbatim text and source link. A post with no text (media only) still gets its own item, and long text blocks are split across messages instead of being cut off.
 Two deliberate tradeoffs keep that promise honest: if any channel cannot be read completely, the whole run fails loudly (the owner gets a failure notice naming the channel) instead of delivering a partial digest; and a truncated model answer fails the run rather than silently shortening the input. A failed useful/offer selection, by contrast, never loses the news itself.
 
-## Delivery: always audio and text
-There is no mode toggle: every daily run generates the audio digest with Google Cloud TTS and sends it together with the text list and links to every recipient in `TELEGRAM_CHAT_IDS`. A TTS failure does not stop delivery — the text digest still goes out, and a quota failure adds a notice for everyone.
-`/start` (any slash command) replies with a short help: the digest always arrives as audio plus text, and news numbers can be typed for teleprompter text.
+## Delivery: text, audio only with DIGEST_AUDIO
+Every daily run delivers the text list with links to every recipient in `TELEGRAM_CHAT_IDS`. With `DIGEST_AUDIO` enabled the same run also generates the audio digest with Google Cloud TTS and sends it first. A TTS failure does not stop delivery — the text digest still goes out, and a quota failure adds a notice for everyone.
+`/start` (any slash command) replies with a short help: the digest arrives as text with links, and news numbers can be typed for teleprompter text.
 
 
 ## Replies: typed news numbers

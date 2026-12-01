@@ -90,8 +90,16 @@ describe("runDigest for an explicit past day", () => {
         expect(scrapeBetween).toHaveBeenCalledWith(expect.any(Array), window.sinceMs, window.untilMs);
         expect(buildDigestMock).toHaveBeenCalledWith(expect.any(Array), 24, "за 23 жовтня", "23 жовтня");
         expect(saveDigestMock).toHaveBeenCalledWith("2026-10-23", expect.objectContaining({ headline: "ГОЛОВНЕ за 23 жовтня" }));
+        expect(speakMock).not.toHaveBeenCalled();
+        expect(summary.audio).toEqual({ ok: false, disabled: true });
+        expect(summary.newsCount).toBe(1);
+    });
+
+    it("skips speech unless DIGEST_AUDIO is enabled, then speaks once", async () => {
+        vi.stubEnv("DIGEST_AUDIO", "on");
+        const summary = await runDigest(24, { dayKey: "2026-10-23" });
         expect(speakMock).toHaveBeenCalledTimes(1);
-        expect(summary.audio.ok).toBe(true);
+        expect(summary.audio).toEqual({ ok: true, durationSec: 10 });
         expect(summary.newsCount).toBe(1);
     });
 
