@@ -1,12 +1,13 @@
 import { resolveChannels } from "./channels.js";
 import { isAudioEnabled } from "./audio.js";
+import { renderSlide } from "./carousel.js";
 import { buildDigest, type DigestInputPost } from "./digest.js";
 import { formatAudioCaption, formatLinksMessages, formatNumberPrompt, formatQuotaAlert } from "./format.js";
 import { QuotaExhaustedError } from "./quota.js";
 import { resolveRecipients } from "./recipients.js";
 import { scrapeChannelsBetween } from "./scrape.js";
 import { DEFAULT_SITES, scrapeSitesBetween } from "./sites.js";
-import { sendAudioFile, sendText } from "./telegram.js";
+import { getWebhookInfo, sendAudioFile, sendText } from "./telegram.js";
 import { speak, type SpeechResult } from "./tts.js";
 import { digestDayKey, saveDigest } from "./store.js";
 
@@ -90,7 +91,10 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
         }
     }
 
-    const messages = formatLinksMessages(digest);
+    // Everyone gets one message with ⬅️ / ✅ / ➡️ buttons when they can work: the digest is stored (presses read
+    // it) and the webhook receives button presses (POST /api/setup). Otherwise the full text list is sent.
+    const carousel = stored && (await buttonsReachWebhook()) ? renderSlide(digest, dayKey, 0) : null;
+    const messages = carousel ? [] : formatLinksMessages(digest);
     const caption = formatAudioCaption(digest);
     const filename = `digest-${dayKey}.mp3`;
     const deliveries: RunSummary["deliveries"] = [];
@@ -99,6 +103,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
             if (speech) {
                 await sendAudioFile(chatId, speech.mp3, { filename, title: "Новини за добу", performer: "Asist", durationSec: speech.durationSec, caption });
             }
+            if (carousel) await sendText(chatId, carousel.text, carousel.keyboard);
             for (const text of messages) await sendText(chatId, text);
             if (stored && digest.news.length > 0) {
                 await sendText(chatId, formatNumberPrompt(digest));
@@ -125,6 +130,17 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
         stored,
         timings: { scrapeMs, digestMs },
     };
+}
+
+/** True when Telegram forwards button presses (callback_query) to the webhook; any doubt means false. */
+async function buttonsReachWebhook(): Promise<boolean> {
+    try {
+        const info = await getWebhookInfo();
+        return Boolean(info.url) && (info.allowed_updates ?? []).includes("callback_query");
+    } catch (error) {
+        console.error("[asist] webhook check failed, sending the text list:", error instanceof Error ? error.message : error);
+        return false;
+    }
 }
 
 /** Sends the quota/billing notice to EVERY recipient (each send is best-effort; never throws). */

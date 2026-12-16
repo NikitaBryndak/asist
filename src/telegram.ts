@@ -52,9 +52,58 @@ async function call<T>(method: string, body: Record<string, unknown> | FormData,
     throw new Error(`Telegram ${method} exhausted retries`);
 }
 
-/** Sends HTML text to one chat. */
-export async function sendText(chatId: string, html: string): Promise<void> {
-    await call("sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true }, JSON_TIMEOUT_MS);
+/** One inline button; `callback_data` is at most 64 bytes. */
+export interface InlineButton {
+    text: string;
+    callback_data: string;
+}
+
+/** Rows of inline buttons shown under a message. */
+export type InlineKeyboard = InlineButton[][];
+
+function markup(keyboard?: InlineKeyboard): Record<string, unknown> {
+    return keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {};
+}
+
+/** Sends HTML text to one chat, optionally with inline buttons under it. */
+export async function sendText(chatId: string, html: string, keyboard?: InlineKeyboard): Promise<void> {
+    await call("sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true, ...markup(keyboard) }, JSON_TIMEOUT_MS);
+}
+
+/** Replaces the text (and buttons) of a message the bot sent. Pressing a button that leads to the same content is not an error. */
+export async function editText(chatId: string, messageId: number, html: string, keyboard?: InlineKeyboard): Promise<void> {
+    try {
+        await call(
+            "editMessageText",
+            { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML", disable_web_page_preview: true, ...markup(keyboard) },
+            JSON_TIMEOUT_MS,
+        );
+    } catch (error) {
+        if (error instanceof Error && /message is not modified/i.test(error.message)) return;
+        throw error;
+    }
+}
+
+/** Stops the button's loading spinner; `text` is shown as a short toast. */
+export async function answerCallback(callbackQueryId: string, text?: string): Promise<void> {
+    await call("answerCallbackQuery", { callback_query_id: callbackQueryId, ...(text ? { text } : {}) }, JSON_TIMEOUT_MS);
+}
+
+/** Points the bot at the webhook URL; the carousel needs `callback_query` besides `message`. */
+export async function setWebhook(url: string, secretToken: string, allowedUpdates: string[]): Promise<void> {
+    await call("setWebhook", { url, secret_token: secretToken, allowed_updates: allowedUpdates }, JSON_TIMEOUT_MS);
+}
+
+export interface WebhookInfo {
+    url: string;
+    pending_update_count: number;
+    allowed_updates?: string[];
+    last_error_message?: string;
+    last_error_date?: number;
+}
+
+export async function getWebhookInfo(): Promise<WebhookInfo> {
+    return call<WebhookInfo>("getWebhookInfo", {}, JSON_TIMEOUT_MS);
 }
 
 /** Sends an MP3 as a playable audio message to one chat. */
@@ -83,6 +132,13 @@ export interface TgUpdate {
         text?: string;
         /** Present but ignored: voice notes are not processed, only typed numbers are. */
         voice?: { file_id: string; mime_type?: string; duration: number };
+    };
+    /** A press on an inline button (carousel Back / Yes / Next). */
+    callback_query?: {
+        id: string;
+        from: { id: number; first_name?: string; last_name?: string; username?: string };
+        message?: { message_id: number; chat: { id: number; type: string } };
+        data?: string;
     };
 }
 

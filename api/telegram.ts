@@ -1,17 +1,81 @@
 import { timingSafeEqual } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { resolveRecipients } from "../src/recipients.js";
-import { loadLatestDigest } from "../src/store.js";
-import { sendText, type TgUpdate } from "../src/telegram.js";
+import { parseCallbackData, renderSlide } from "../src/carousel.js";
+import { insertClick } from "../src/db.js";
+import { loadDigest, loadLatestDigest } from "../src/store.js";
+import { answerCallback, editText, sendText, type TgUpdate } from "../src/telegram.js";
 import { makeTeleprompter, parseNewsNumbers } from "../src/voice.js";
+import { attachOriginal } from "../src/yes.js";
 
 /**
  * Telegram webhook for replies from the director.
  * - /start (or any slash command): help — the digest arrives as text with links (audio only with DIGEST_AUDIO).
  * - Typed numbers ("1 2 5 19"): teleprompter text for those digest items.
+ * - Carousel buttons under the digest: ⬅️ / ➡️ edit the message to the previous / next item, ✅ saves the
+ *   current item (summary + original post text) to the database for Hermes.
  * Voice notes are not processed; accepted from every chat in TELEGRAM_CHAT_IDS.
- * Telegram must be registered with setWebhook(secret_token = TELEGRAM_WEBHOOK_SECRET).
+ * Telegram must be registered with setWebhook(secret_token = TELEGRAM_WEBHOOK_SECRET,
+ * allowed_updates = ["message", "callback_query"]); POST /api/setup does that.
  */
+
+type CallbackQuery = NonNullable<TgUpdate["callback_query"]>;
+
+function personName(from: CallbackQuery["from"]): string {
+    const full = [from.first_name, from.last_name].filter(Boolean).join(" ");
+    return from.username ? `${full} (@${from.username})`.trim() : full;
+}
+
+/** One button press: move between slides, or save the current slide. */
+async function handleCallback(query: CallbackQuery, chatId: string): Promise<void> {
+    const press = parseCallbackData(query.data);
+    const messageId = query.message?.message_id;
+    if (!press || messageId === undefined) {
+        await answerCallback(query.id);
+        return;
+    }
+    const digest = await loadDigest(press.day);
+    const view = digest ? renderSlide(digest, press.day, press.index) : null;
+    if (!view) {
+        await answerCallback(query.id, "Цей дайджест більше не доступний.");
+        return;
+    }
+
+    if (press.op === "nav") {
+        await editText(chatId, messageId, view.text, view.keyboard);
+        await answerCallback(query.id);
+        return;
+    }
+
+    const { slide } = view;
+    let saved: { id: number; created: boolean };
+    try {
+        saved = await insertClick({
+            digestDay: press.day,
+            itemKey: slide.key,
+            itemKind: slide.kind,
+            itemNumber: slide.number,
+            importance: slide.importance,
+            chatId,
+            userId: String(query.from.id),
+            userName: personName(query.from),
+            title: slide.title,
+            summary: slide.summary,
+            action: slide.action,
+            links: slide.links,
+            sourceIds: slide.sourceIds,
+        });
+    } catch (error) {
+        console.error("[asist] saving ✅ failed:", error);
+        await answerCallback(query.id, "Не вдалося зберегти, спробуйте ще раз.");
+        return;
+    }
+    await answerCallback(query.id, saved.created ? "✅ Збережено" : "Вже збережено раніше");
+    if (saved.created) {
+        await attachOriginal(saved.id, slide.sourceIds).catch((error: unknown) => console.error(`[asist] original text for #${saved.id} failed:`, error));
+    }
+    console.log(`[asist] ✅ ${press.day} ${slide.key} by ${query.from.id}: ${saved.created ? `saved #${saved.id}` : "already saved"}`);
+}
 
 function secretOk(request: Request): boolean {
     const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
@@ -58,6 +122,20 @@ async function handle(request: Request): Promise<Response> {
     if (!secretOk(request)) return new Response("Unauthorized", { status: 401 });
 
     const update = (await request.json()) as TgUpdate;
+
+    const query = update.callback_query;
+    if (query) {
+        const chatId = String(query.message?.chat.id ?? query.from.id);
+        if (!resolveRecipients().includes(chatId)) return new Response("ok");
+        waitUntil(
+            handleCallback(query, chatId).catch(async (error: unknown) => {
+                console.error("[asist] button press failed:", error);
+                await answerCallback(query.id, "Не вдалося, спробуйте ще раз.").catch(() => undefined);
+            }),
+        );
+        return new Response("ok");
+    }
+
     const message = update.message;
     if (!message) return new Response("ok");
 

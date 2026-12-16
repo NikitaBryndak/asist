@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { scrapeBetween, buildDigestMock, saveDigestMock, speakMock, sendTextMock } = vi.hoisted(() => ({
+const { scrapeBetween, buildDigestMock, saveDigestMock, speakMock, sendTextMock, webhookInfoMock } = vi.hoisted(() => ({
+    webhookInfoMock: vi.fn(async () => ({ url: "https://asist.test/api/telegram", pending_update_count: 0, allowed_updates: ["message"] as string[] })),
     scrapeBetween: vi.fn(),
     buildDigestMock: vi.fn(),
     saveDigestMock: vi.fn(async () => undefined),
@@ -13,7 +14,7 @@ vi.mock("../src/sites.js", () => ({ DEFAULT_SITES: ["https://example.com"], scra
 vi.mock("../src/digest.js", () => ({ buildDigest: buildDigestMock }));
 vi.mock("../src/store.js", () => ({ saveDigest: saveDigestMock, digestDayKey: () => "2026-10-24" }));
 vi.mock("../src/tts.js", () => ({ speak: speakMock }));
-vi.mock("../src/telegram.js", () => ({ sendText: sendTextMock, sendAudioFile: vi.fn(async () => undefined) }));
+vi.mock("../src/telegram.js", () => ({ sendText: sendTextMock, sendAudioFile: vi.fn(async () => undefined), getWebhookInfo: webhookInfoMock }));
 
 const { runDigest } = await import("../src/run.js");
 const { kyivDayLabel, kyivDayWindow, kyivMidnight } = await import("../src/day-window.js");
@@ -74,6 +75,24 @@ describe("Kyiv day windows", () => {
 
     it("labels a day in Ukrainian", () => {
         expect(kyivDayLabel("2026-10-23")).toBe("23 жовтня");
+    });
+});
+
+describe("digest delivery with carousel buttons", () => {
+    it("sends one message with Back / Yes / Next once the webhook receives button presses", async () => {
+        webhookInfoMock.mockResolvedValueOnce({ url: "https://asist.test/api/telegram", pending_update_count: 0, allowed_updates: ["message", "callback_query"] });
+        await runDigest(24, { dayKey: "2026-10-23" });
+        const [chatId, text, keyboard] = sendTextMock.mock.calls[0] as unknown as [string, string, Array<Array<{ text: string; callback_data: string }>>];
+        expect(chatId).toBe("10001");
+        expect(text).toContain("1 / 1");
+        expect(keyboard[0].map((b) => b.callback_data)).toEqual(["n:2026-10-23:0", "y:2026-10-23:0", "n:2026-10-23:0"]);
+        expect(sendTextMock.mock.calls[1][1]).toContain("Найважливіше");
+    });
+
+    it("falls back to the full text list while the webhook ignores button presses", async () => {
+        await runDigest(24, { dayKey: "2026-10-23" });
+        expect(sendTextMock.mock.calls[0]).toHaveLength(2);
+        expect(sendTextMock.mock.calls[0][1]).toContain("1. Т");
     });
 });
 

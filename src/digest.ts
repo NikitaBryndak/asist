@@ -29,12 +29,16 @@ export interface DigestSpotlight {
     title: string;
     summary: string;
     links: NewsLink[];
+    /** Post ids this spotlight cites; absent in digests stored before the button carousel. */
+    sourceIds?: string[];
 }
 
 export interface DigestOffer {
     /** Verbatim text of the chosen channel post, unchanged. */
     text: string;
     links: NewsLink[];
+    /** Post id of the chosen post; absent in digests stored before the button carousel. */
+    sourceIds?: string[];
 }
 
 export interface DigestResult {
@@ -204,7 +208,7 @@ function parseSpotlight(raw: unknown, byId: Map<string, DigestInputPost>): Diges
     const summary = asString(item.summary, SPOTLIGHT_SUMMARY_MAX);
     if (!title || !summary) return null;
     const { links } = resolveLinks(item.sources, byId);
-    return links.length > 0 ? { title, summary, links } : null;
+    return links.length > 0 ? { title, summary, links, sourceIds: validSourceIds(item.sources, byId) } : null;
 }
 
 /** Best offer is the verbatim text of the first cited post that has text; the model only picks the post. */
@@ -213,7 +217,7 @@ function parseBestOffer(raw: unknown, byId: Map<string, DigestInputPost>): Diges
     const ids = Array.isArray((raw as RawSpotlight).sources) ? ((raw as RawSpotlight).sources as unknown[]) : [];
     for (const id of ids) {
         const post = typeof id === "string" ? byId.get(id) : undefined;
-        if (post && post.text.trim()) return { text: post.text.trim(), links: resolveLinks([id], byId).links };
+        if (post && post.text.trim()) return { text: post.text.trim(), links: resolveLinks([id], byId).links, sourceIds: [post.id] };
     }
     return null;
 }
