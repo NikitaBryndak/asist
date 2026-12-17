@@ -133,7 +133,7 @@ export async function runDigest(hours: number = DEFAULT_WINDOW_HOURS, options: D
 }
 
 /** True when Telegram forwards button presses (callback_query) to the webhook; any doubt means false. */
-async function buttonsReachWebhook(): Promise<boolean> {
+export async function buttonsReachWebhook(): Promise<boolean> {
     try {
         const info = await getWebhookInfo();
         return Boolean(info.url) && (info.allowed_updates ?? []).includes("callback_query");
