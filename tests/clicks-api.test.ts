@@ -33,6 +33,21 @@ describe("Hermes clicks API", () => {
         expect((await call("GET", "?day=yesterday")).status).toBe(400);
     });
 
+    it.each([true, false])("updates processed to the boolean %s", async (processed) => {
+        const response = await call("PATCH", "?id=4", { processed });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ id: 4, processed });
+        expect(db.updateClick).toHaveBeenLastCalledWith(4, { processed });
+    });
+
+    it.each(["false", null, 1])("rejects non-boolean processed values such as %j", async (processed) => {
+        db.updateClick.mockClear();
+        const response = await call("PATCH", "?id=4", { processed });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ message: "processed must be a boolean" });
+        expect(db.updateClick).not.toHaveBeenCalled();
+    });
+
     it("edits only editable fields, deletes and refetches", async () => {
         expect((await call("PATCH", "?id=4", { note: "для Instagram", summary: "Новий текст" })).status).toBe(200);
         expect(db.updateClick).toHaveBeenCalledWith(4, { note: "для Instagram", summary: "Новий текст" });

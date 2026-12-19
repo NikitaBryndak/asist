@@ -28,6 +28,7 @@ export interface YesClick {
     original_status: OriginalStatus;
     original_error: string | null;
     note: string | null;
+    processed: boolean;
     clicked_at: string;
     updated_at: string;
 }
@@ -49,8 +50,9 @@ export interface NewYesClick {
 }
 
 /** Fields the Hermes API may change. */
-export const EDITABLE_FIELDS = ["title", "summary", "action", "original_text", "original_status", "original_error", "note"] as const;
+export const EDITABLE_FIELDS = ["title", "summary", "action", "original_text", "original_status", "original_error", "note", "processed"] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
+export type ClickUpdate = Partial<Record<Exclude<EditableField, "processed">, string | null>> & { processed?: boolean };
 
 type Sql = ReturnType<typeof neon>;
 let client: Sql | null = null;
@@ -83,14 +85,16 @@ const SCHEMA = [
         original_status TEXT NOT NULL DEFAULT 'pending',
         original_error TEXT,
         note TEXT,
+        processed BOOLEAN NOT NULL DEFAULT FALSE,
         clicked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         UNIQUE (digest_day, item_key, user_id)
     )`,
+    `ALTER TABLE yes_clicks ADD COLUMN IF NOT EXISTS processed BOOLEAN NOT NULL DEFAULT FALSE`,
     `CREATE INDEX IF NOT EXISTS yes_clicks_clicked_at ON yes_clicks (clicked_at)`,
 ];
 
-/** Creates the table once per function instance (idempotent). */
+/** Creates and migrates the table once per function instance (idempotent). */
 export function ensureSchema(): Promise<void> {
     schema ??= (async () => {
         for (const statement of SCHEMA) await sql().query(statement);
@@ -102,7 +106,7 @@ export function ensureSchema(): Promise<void> {
 }
 
 const COLUMNS = `id::int AS id, digest_day, item_key, item_kind, item_number, importance, chat_id, user_id, user_name, title, summary, action,
-    links, source_ids, original_text, original_status, original_error, note, clicked_at, updated_at`;
+    links, source_ids, original_text, original_status, original_error, note, processed, clicked_at, updated_at`;
 
 async function rows(query: string, params: unknown[] = []): Promise<YesClick[]> {
     await ensureSchema();
@@ -156,7 +160,7 @@ export async function listClicks(options: { afterId?: number; day?: string; limi
 }
 
 /** Changes the given editable fields; returns the updated row or null when it does not exist. */
-export async function updateClick(id: number, fields: Partial<Record<EditableField, string | null>>): Promise<YesClick | null> {
+export async function updateClick(id: number, fields: ClickUpdate): Promise<YesClick | null> {
     const entries = Object.entries(fields).filter(([key]) => (EDITABLE_FIELDS as readonly string[]).includes(key));
     if (entries.length === 0) return getClick(id);
     const sets = entries.map(([key], i) => `${key} = $${i + 2}`).join(", ");
